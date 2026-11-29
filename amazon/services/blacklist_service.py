@@ -146,3 +146,35 @@ def is_blacklisted_brand(brand, user_id, country_code, marketplace_id, db_dir):
         return True
 
     return False
+
+# --- ▼ SECTION 04: NGワード（JP側タイトルの部分一致で出品しない） ▼ ---
+# 並行輸入品・逆輸入品などを止めるため。region_marketplace_id='ALL' は共通（全マーケット）。
+# 判定は JP側タイトル(home_title)だけ。海外側タイトルの「Japan Import」は正規品にも付くので見ない。
+NG_WORD_SCOPE_ALL = "ALL"
+
+def get_word_blacklist(user_id, region_marketplace_id):
+    """このマーケットに効くNGワード（共通 + そのマーケット専用）を返す。"""
+    conn = get_conn("a_blacklist_word.db")
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT word
+            FROM blacklist_word
+            WHERE user_id = %s
+              AND region_marketplace_id IN (%s, %s)
+        """, (user_id, NG_WORD_SCOPE_ALL, region_marketplace_id))
+        return [r["word"] for r in cur.fetchall() if (r["word"] or "").strip()]
+    finally:
+        conn.close()
+
+
+def find_ng_word(title, ng_words):
+    """タイトルに含まれる最初のNGワードを返す（部分一致・英字の大文字小文字は区別しない）。無ければ None。"""
+    if not title or not ng_words:
+        return None
+    t = title.casefold()
+    for w in ng_words:
+        w = (w or "").strip()
+        if w and w.casefold() in t:
+            return w
+    return None

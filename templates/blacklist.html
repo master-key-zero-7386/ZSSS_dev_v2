@@ -127,6 +127,7 @@
             <div class="bl-tabs">
                 <button class="bl-tab active" data-tab="brand">Brand</button>
                 <button class="bl-tab" data-tab="asin">ASIN</button>
+                <button class="bl-tab" data-tab="word">NGワード</button>
                 <button class="bl-tab" data-tab="report">レポート分析</button>
             </div>
 
@@ -160,6 +161,37 @@
                     <thead>
                         <tr>
                             <th>ASIN</th>
+                            <th>メモ</th>
+                            <th>登録日</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+
+            <!-- ▼ NGワード一覧（JP側タイトルの部分一致で出品しない） -->
+            <div id="tab-word" class="bl-tab-content">
+                <h3>NGワード</h3>
+                <p style="font-size:12px; color:#666;">
+                    ※ JP側の商品タイトルにワードが<b>含まれていたら</b>（部分一致・英字の大文字小文字は区別しない）INACTIVE（理由 NG_WORD）にして、出品中ならAmazonから取り下げます。手動固定価格の商品も止めます。<br>
+                    ※ 短いワードは関係ない商品まで止めます（例：「輸入」「輸入品」は「日本正規輸入品」もヒット）。止めたいものだけを指す長めのワードにしてください。<br>
+                    ※ 「共通」はこの環境（このPCのDB）の全マーケットに効きます。ZSSS と ATLAS はDBが別なので、ATLAS側はATLASの画面で登録してください。
+                </p>
+
+                <div style="margin-bottom:10px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <input type="text" id="newWord" placeholder="NGワード（例：並行輸入）" style="padding:6px; width:300px;">
+                    <label><input type="radio" name="newWordScope" value="all" checked> 共通（全マーケット）</label>
+                    <label><input type="radio" name="newWordScope" value="market"> <span id="newWordScopeMarketLabel">選択中のマーケットのみ</span></label>
+                    <input type="text" id="newWordNote" placeholder="メモ" style="padding:6px; width:300px;">
+                    <button class="btn-blue" id="addWordBtn">追加</button>
+                </div>
+
+                <table id="wordTable" class="display">
+                    <thead>
+                        <tr>
+                            <th>範囲</th>
+                            <th>NGワード</th>
                             <th>メモ</th>
                             <th>登録日</th>
                             <th>Action</th>

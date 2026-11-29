@@ -34,6 +34,7 @@ from amazon.adapters.listings_items import put_listings_item, patch_listings_ite
 from amazon.services.listing_submit_service import delete_listings_item
 from amazon.guard.guard_429 import is_blocked 
 from amazon.routes.routes_blacklist import _get_blacklist_db
+from amazon.services.blacklist_service import get_word_blacklist, find_ng_word
 
 
 DB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "db")
@@ -974,6 +975,7 @@ def update_listing_price(*, user_id: int, asin: str, country_code: str, force_qu
                 information_status,
                 home_brand,
                 region_brand,
+                home_title,
                 first_try_count
             FROM listed_items
             WHERE user_id = %s
@@ -1364,6 +1366,17 @@ def update_listing_price(*, user_id: int, asin: str, country_code: str, force_qu
     # --- ▼ 統合 ---
     brand_ng_flag = brand_ng_flag or asin_ng_flag
 
+    # --- ▼ NGワード判定（JP側タイトルの部分一致。並行輸入品・逆輸入品など） ---
+    ng_word_hit = None
+    try:
+        ng_word_hit = find_ng_word(
+            row["home_title"],
+            get_word_blacklist(user_id, row["region_marketplace_id"])
+        )
+    except Exception as e:
+        print(f"[WARN] ng word check failed asin={asin}: {e}")
+        ng_word_hit = None
+
     # --- ▼ キャリア別サイズ上限（EMS/FedEx/DHL）判定 ---
     # 長尺・大型商品は追加料金で大幅な赤字、または発送不可になるため、
     # Pricing設定で入力した上限をどれか1つでも超えたら必ずINACTIVE（手動固定価格でも例外なし）。
@@ -1396,6 +1409,11 @@ def update_listing_price(*, user_id: int, asin: str, country_code: str, force_qu
     if brand_ng_flag:
         status_value = 'INACTIVE'
         inactive_reason = "BLACKLIST"
+
+    # --- ▼ NGワード該当（手動固定価格でも例外なし） ▼ ---
+    elif ng_word_hit:
+        status_value = 'INACTIVE'
+        inactive_reason = "NG_WORD"
 
     # --- ▼ キャリア別サイズ上限オーバー（追加料金で大赤字 or 発送不可） ▼ ---
     elif size_limit_hits:

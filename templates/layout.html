@@ -294,7 +294,6 @@
         {% if session.is_admin %}
         <button class="tab" data-tab="admin-marketplace">管理者</button>
         <button class="tab" data-tab="blacklist">ブラックリスト</button>
-        <button class="tab" data-tab="admin-blacklist">管理者ブラックリスト</button>            
         <button class="tab" data-tab="shipping-tools">その他ツール</button>   
         {% endif %}
         <div style="flex:1;"></div>
@@ -348,13 +347,6 @@
                 {% include 'admin/marketplace_master.html' %}
             {% endif %}
         </div>
-
-        <!-- 管理者用ブラックリスト タブ -->
-        <div id="admin-blacklist" class="tab-content">
-            {% if session.get('is_admin') %}
-                {% include 'admin_blacklist.html' %}
-            {% endif %}
-        </div>      
 
         <!-- その他ツール -->
         <div id="shipping-tools" class="tab-content">

@@ -38,6 +38,7 @@ from amazon.core.price_calculator import get_pricing_master_rule
 from amazon.adapters.pricing_rules_adapter import PricingRulesAdapter
 from amazon.routes.routes_pricing_v2 import _get_offer_filter_rules
 from amazon.routes.routes_pricing_v2 import get_asin_blacklist, get_brand_blacklist
+from amazon.services.blacklist_service import get_word_blacklist, find_ng_word
 from amazon.routes.routes_pricing_v2 import update_listing_price
 from amazon.routes.routes_pricing_v2 import update_home_pricing, update_region_pricing
 from amazon.services.listing_submit_service import delete_listings_item
@@ -929,6 +930,7 @@ def _get_listing_by_status(user_id, country_code, status_value, sort="created_de
         order_by = """
             CASE
                 WHEN inactive_reason = 'BLACKLIST' THEN 1
+                WHEN inactive_reason = 'NG_WORD' THEN 1
                 WHEN inactive_reason = 'COMPETITOR_RATIO' THEN 2
                 WHEN inactive_reason = 'NO_PRICE' THEN 3
                 WHEN inactive_reason = 'Setting MAX_PRICE' THEN 4
@@ -2256,7 +2258,8 @@ def move_to_all():
                         strategy_quantity,
                         strategy_handling_time,
                         home_brand,
-                        region_brand
+                        region_brand,
+                        home_title
                     FROM listed_items
                     WHERE asin=%s AND user_id=%s
                 """, (asin, user_id))
@@ -2292,6 +2295,15 @@ def move_to_all():
                     return jsonify({
                         "status": "error",
                         "message": f"ブラックリスト該当のため出品できません（ASIN: {asin}）"
+                    })
+
+                # --- ▼ NGワードチェック（JP側タイトル） 出品直前ガード ▼ ---
+                ng_word = find_ng_word(row["home_title"], get_word_blacklist(user_id, marketplace_id))
+                if ng_word:
+                    conn.close()
+                    return jsonify({
+                        "status": "error",
+                        "message": f"NGワード「{ng_word}」該当のため出品できません（ASIN: {asin}）"
                     })
 
                 # --- ▼ quantity決定 ▼ ---
@@ -2429,6 +2441,7 @@ def bulk_move_to_all():
     # --- ▼ ブラックリストチェック（ASIN / Brand） 出品直前ガード ▼ ---
     asin_ng_list = get_asin_blacklist(user_id, marketplace_id, country_code)
     brand_ng_list = get_brand_blacklist(user_id, marketplace_id, country_code)
+    ng_word_list = get_word_blacklist(user_id, marketplace_id)
 
     rules = get_pricing_master_rule(
         user_id=user_id,
@@ -2451,7 +2464,8 @@ def bulk_move_to_all():
             strategy_quantity,
             strategy_handling_time,
             home_brand,
-            region_brand
+            region_brand,
+            home_title
         FROM listed_items
         WHERE asin = ANY(%s) AND user_id=%s
     """, (asins, user_id))
@@ -2483,6 +2497,11 @@ def bulk_move_to_all():
 
         if is_blacklisted_item:
             print(f"[BULK MOVE] SKIP (BLACKLIST) ASIN:{asin}", flush=True)
+            blocked_asins.append(asin)
+            continue
+
+        if find_ng_word(row["home_title"], ng_word_list):
+            print(f"[BULK MOVE] SKIP (NG_WORD) ASIN:{asin}", flush=True)
             blocked_asins.append(asin)
             continue
 

@@ -19,6 +19,7 @@ import threading
 from amazon.routes.routes_pricing_v2 import delete_listings_item
 from psycopg2.errors import UniqueViolation
 from amazon.services.ttl_stop_service import apply_blacklist, clear_blacklist
+from amazon.services.blacklist_service import get_word_blacklist, find_ng_word, NG_WORD_SCOPE_ALL
 
 blacklist_bp = Blueprint("blacklist_bp", __name__)
 
@@ -699,6 +700,190 @@ def add_blacklist():
     return jsonify({"status": "ok"})
 
 
+# --- ▼ SECTION 09-B: NGワード（一覧・追加・削除） ▼ ---
+# JP側タイトルにワードが含まれていたら INACTIVE(NG_WORD)。
+# 範囲は「共通」（region_marketplace_id='ALL'、この環境の全マーケット）か「マーケット別」。
+# ※ ZSSS と ATLAS は DB が別なので、共通でも ATLAS 側には効かない（ATLASの画面で別途登録）。
+def _get_region_marketplace_id(user_id, country_code):
+    conn_m = get_conn("a_marketplaces.db")
+    try:
+        cur_m = conn_m.cursor()
+        cur_m.execute("""
+            SELECT marketplace_id
+            FROM marketplaces
+            WHERE user_id = %s
+            AND LOWER(country_code) = %s
+            LIMIT 1
+        """, (user_id, (country_code or "").lower()))
+        row_mp = cur_m.fetchone()
+    finally:
+        conn_m.close()
+    return row_mp["marketplace_id"] if row_mp else None
+
+
+def _get_user_country_codes(user_id):
+    conn_m = get_conn("a_marketplaces.db")
+    try:
+        cur_m = conn_m.cursor()
+        cur_m.execute("""
+            SELECT DISTINCT LOWER(country_code) AS country_code
+            FROM marketplaces
+            WHERE user_id = %s AND country_code IS NOT NULL
+        """, (user_id,))
+        return [r["country_code"] for r in cur_m.fetchall()]
+    finally:
+        conn_m.close()
+
+
+def _apply_blacklist_update_many(user_id, country_codes):
+    """共通ワードの追加・削除は全マーケットに即時反映する。1国の失敗で他国を止めない。"""
+    for cc in country_codes:
+        try:
+            apply_blacklist_update(user_id, cc)
+        except Exception as e:
+            print(f"apply_blacklist_update error: country={cc} error={e}")
+
+
+@blacklist_bp.get("/blacklist/word/<country_code>")
+def get_blacklist_word(country_code):
+    user_id = session.get("user_id")
+    country_code = (country_code or "").lower()
+
+    if not user_id or not country_code:
+        return jsonify({"status": "error", "message": "invalid user or country_code"}), 400
+
+    region_marketplace_id = _get_region_marketplace_id(user_id, country_code)
+    if not region_marketplace_id:
+        return jsonify({"status": "error", "message": "marketplace_id not found"}), 400
+
+    conn = get_conn("a_blacklist_word.db")
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT id, region_marketplace_id, word, note, created_at
+            FROM blacklist_word
+            WHERE user_id = %s
+            AND region_marketplace_id IN (%s, %s)
+            ORDER BY (region_marketplace_id = %s) DESC, created_at DESC
+        """, (user_id, NG_WORD_SCOPE_ALL, region_marketplace_id, NG_WORD_SCOPE_ALL))
+        rows = [
+            {
+                "id": r["id"],
+                "scope": "all" if r["region_marketplace_id"] == NG_WORD_SCOPE_ALL else "market",
+                "word": r["word"],
+                "note": r["note"],
+                "created_at": r["created_at"],
+            }
+            for r in cur.fetchall()
+        ]
+    finally:
+        conn.close()
+
+    return jsonify({
+        "status": "success",
+        "country_code": country_code,
+        "count": len(rows),
+        "rows": rows
+    })
+
+
+@blacklist_bp.post("/blacklist/word/add")
+def add_blacklist_word():
+    data = request.get_json() or {}
+
+    user_id = session.get("user_id")
+    country_code = (data.get("country_code") or "").lower()
+    word = (data.get("word") or "").strip()
+    note = data.get("note")
+    scope = (data.get("scope") or "").lower()
+
+    if not user_id or not country_code or not word or scope not in ("all", "market"):
+        return jsonify({"status": "error", "message": "入力が不足しています"}), 400
+
+    if scope == "all":
+        region_marketplace_id = NG_WORD_SCOPE_ALL
+    else:
+        region_marketplace_id = _get_region_marketplace_id(user_id, country_code)
+        if not region_marketplace_id:
+            return jsonify({"status": "error", "message": "marketplace_id not found"}), 400
+
+    conn = get_conn("a_blacklist_word.db")
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            INSERT INTO blacklist_word (user_id, region_marketplace_id, word, note, created_at)
+            VALUES (%s, %s, %s, %s, %s)
+        """, (user_id, region_marketplace_id, word, note, datetime.utcnow().isoformat()))
+        conn.commit()
+    except UniqueViolation:
+        conn.rollback()
+        return jsonify({"status": "error", "message": "既に登録されています"})
+    finally:
+        conn.close()
+
+    targets = _get_user_country_codes(user_id) if scope == "all" else [country_code]
+    threading.Thread(
+        target=_apply_blacklist_update_many,
+        args=(user_id, targets),
+        daemon=True
+    ).start()
+
+    return jsonify({"status": "ok"})
+
+
+@blacklist_bp.post("/blacklist/word/delete")
+def delete_blacklist_word():
+    data = request.get_json() or {}
+
+    user_id = session.get("user_id")
+    country_code = (data.get("country_code") or "").lower()
+    row_id = data.get("id")
+
+    if not user_id or not country_code or not row_id:
+        return jsonify({"status": "error"}), 400
+
+    conn = get_conn("a_blacklist_word.db")
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            DELETE FROM blacklist_word
+            WHERE id = %s AND user_id = %s
+            RETURNING region_marketplace_id
+        """, (row_id, user_id))
+        deleted = cur.fetchone()
+        conn.commit()
+    finally:
+        conn.close()
+
+    if not deleted:
+        return jsonify({"status": "error", "message": "対象が見つかりません"}), 404
+
+    if deleted["region_marketplace_id"] == NG_WORD_SCOPE_ALL:
+        targets = _get_user_country_codes(user_id)
+    else:
+        # 消したワードのマーケットの国に反映する（画面で選択中の国とは限らないため）
+        conn_m = get_conn("a_marketplaces.db")
+        try:
+            cur_m = conn_m.cursor()
+            cur_m.execute("""
+                SELECT LOWER(country_code) AS country_code
+                FROM marketplaces
+                WHERE user_id = %s AND marketplace_id = %s
+                LIMIT 1
+            """, (user_id, deleted["region_marketplace_id"]))
+            mp = cur_m.fetchone()
+        finally:
+            conn_m.close()
+        targets = [mp["country_code"]] if mp else [country_code]
+    threading.Thread(
+        target=_apply_blacklist_update_many,
+        args=(user_id, targets),
+        daemon=True
+    ).start()
+
+    return jsonify({"status": "ok"})
+
+
 # --- ▼ SECTION 10: ブラックリスト即時反映 ▼ ---
 def apply_blacklist_update(user_id, country_code):
 
@@ -761,8 +946,11 @@ def apply_blacklist_update(user_id, country_code):
         """,
         (user_id, region_marketplace_id)
     )
-    asin_ng_list = [r["asin"] for r in cur_a.fetchall()] 
+    asin_ng_list = [r["asin"] for r in cur_a.fetchall()]
     conn_a.close()
+
+    # --- NGワード取得（共通 + このマーケット） ---
+    ng_word_list = get_word_blacklist(user_id, region_marketplace_id)
 
     # --- 全件取得 ---
     cur.execute("""
@@ -812,16 +1000,42 @@ def apply_blacklist_update(user_id, country_code):
                 )
 
                 if row["status"] == "listed":
-                    delete_listings_item(
+                    # 取り下げ済み(REMOVED)には送らない。以前は毎回全件に delete を再送していて、
+                    # ブラックリストを1件変えるたびに該当件数ぶんSP-APIを叩き429の原因になっていた。
+                    # 循環importを避けるため関数内で読む（routes_pricing_v2 が先に読み込まれる）
+                    from amazon.routes.routes_pricing_v2 import _ensure_amazon_offer_removed
+                    _ensure_amazon_offer_removed(
                         user_id=user_id,
+                        asin=asin,
                         country_code=country_code,
-                        marketplace_id=row["region_marketplace_id"],
-                        seller_sku=row["sku"]
+                        region_marketplace_id=row["region_marketplace_id"],
+                    )
+
+            elif find_ng_word(row.get("home_title"), ng_word_list):
+
+                # --- ▼ NGワード該当：止めて、出品中なら取り下げ ▼ ---
+                apply_blacklist(
+                    user_id=user_id,
+                    asin=asin,
+                    marketplace_id=row["region_marketplace_id"],
+                    sku=row["sku"],
+                    reason="NG_WORD",
+                    country_code=country_code
+                )
+
+                if row["status"] == "listed":
+                    # 循環importを避けるため関数内で読む（routes_pricing_v2 が先に読み込まれる）
+                    from amazon.routes.routes_pricing_v2 import _ensure_amazon_offer_removed
+                    _ensure_amazon_offer_removed(
+                        user_id=user_id,
+                        asin=asin,
+                        country_code=country_code,
+                        region_marketplace_id=row["region_marketplace_id"],
                     )
 
             else:
-                # --- ▼ ブラックリスト理由だった場合のみ解除 ▼ ---
-                if row["inactive_reason"] == "BLACKLIST":
+                # --- ▼ ブラックリスト / NGワード理由だった場合のみ解除 ▼ ---
+                if row["inactive_reason"] in ("BLACKLIST", "NG_WORD"):
                     clear_blacklist(
                         user_id=user_id,
                         asin=asin,

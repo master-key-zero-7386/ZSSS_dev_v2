@@ -103,6 +103,22 @@ BLACKLIST_BRAND_COLUMNS = {
     "created_at": "TEXT"
 }
 
+# --- ▼ NGワード（JP側タイトルに含まれていたら出品しない。並行輸入品・逆輸入品など） ---
+# region_marketplace_id = 'ALL' … 共通（この環境の全マーケットに効く）
+#                        = マーケットID … そのマーケットだけに効く
+BLACKLIST_WORD_COLUMNS = {
+    "id": "SERIAL PRIMARY KEY",
+    "user_id": "INTEGER",
+    "region_marketplace_id": "TEXT NOT NULL",
+    "word": "TEXT NOT NULL",
+    "note": "TEXT",
+    "created_at": "TEXT"
+}
+
+# 初回作成時だけ入れる初期NGワード（共通）。「輸入品」「輸入」は「日本正規輸入品」まで
+# 止めてしまうので入れない（2026-11-29 ユーザー決定）。
+BLACKLIST_WORD_DEFAULTS = ["並行輸入", "並行品", "逆輸入", "海外版", "海外仕様"]
+
 # --- ▼ 他社ツール出品済みASIN（重複出品防止・一時運用） ---
 EXTERNAL_LISTED_ASIN_COLUMNS = {
     "id": "SERIAL PRIMARY KEY",
@@ -1066,6 +1082,14 @@ def migrate_db(db_name):
         migrate_table(conn, "blacklist_asin", BLACKLIST_ASIN_COLUMNS)
     elif base.endswith("_blacklist_brand.db"):
         migrate_table(conn, "blacklist_brand", BLACKLIST_BRAND_COLUMNS)
+    elif base.endswith("_blacklist_word.db"):
+        migrate_table(conn, "blacklist_word", BLACKLIST_WORD_COLUMNS)
+        cur = conn.cursor()
+        cur.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_blacklist_word_unique "
+            "ON blacklist_word(user_id, region_marketplace_id, LOWER(word))"
+        )
+        conn.commit()
     elif base.endswith("_external_listed_asin.db"):
         migrate_table(conn, "external_listed_asin", EXTERNAL_LISTED_ASIN_COLUMNS)
     elif base.endswith("_report_candidate_asin.db"):
@@ -1723,9 +1747,21 @@ def main():
         "a_doc_templates.db",
     ]
 
+    # NGワード表がまだ無い（＝今回初めて作る）かを、作る前に見ておく
+    _conn_w = get_conn("a_blacklist_word.db")
+    try:
+        word_table_existed = bool(get_existing_columns(_conn_w, "blacklist_word"))
+    finally:
+        _conn_w.close()
+
     # 固定DB migrate
     for db_file in base_dbs:
         migrate_db(db_file)
+    migrate_db("a_blacklist_word.db")
+
+    # 初期NGワードは表を初めて作った時だけ入れる（後でユーザーが消したワードを復活させない）
+    if not word_table_existed:
+        ensure_blacklist_word_defaults_seeded()
 
     # marketplaces から country_code を取得
     conn = get_conn("a_marketplaces.db")
@@ -1749,6 +1785,34 @@ def main():
     # 初期データ
     ensure_fx_settings_initialized()
     ensure_order_id_prefixes_seeded()
+
+# --- ▼ NGワード: 初期ワード（共通）を各ユーザーに投入。重複は無視 ---
+def ensure_blacklist_word_defaults_seeded():
+    from datetime import datetime
+
+    conn = get_conn("a_marketplaces.db")
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT DISTINCT user_id FROM marketplaces WHERE user_id IS NOT NULL")
+        user_ids = [r["user_id"] for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+    now = datetime.utcnow().isoformat()
+    conn = get_conn("a_blacklist_word.db")
+    try:
+        cur = conn.cursor()
+        for user_id in user_ids:
+            for word in BLACKLIST_WORD_DEFAULTS:
+                cur.execute("""
+                    INSERT INTO blacklist_word (user_id, region_marketplace_id, word, note, created_at)
+                    VALUES (%s, 'ALL', %s, %s, %s)
+                    ON CONFLICT DO NOTHING
+                """, (user_id, word, "初期ワード", now))
+        conn.commit()
+        print(f"[SEED] blacklist_word: {len(user_ids)} user(s) x {len(BLACKLIST_WORD_DEFAULTS)} words")
+    finally:
+        conn.close()
 
 # --- ▼ ORBIT: order-id先頭桁の初期値投入（未設定のマーケットにのみ設定・既存の手動編集は上書きしない） ---
 def ensure_order_id_prefixes_seeded():

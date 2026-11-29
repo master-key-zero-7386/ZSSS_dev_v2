@@ -188,6 +188,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 loadBrandList();
                 loadAsinList();
                 loadReportCandidates();
+                loadWordList();
             }
         }, 200);
 
@@ -197,6 +198,153 @@ document.addEventListener("DOMContentLoaded", () => {
         loadBrandList();
         loadAsinList();
         loadReportCandidates();
+        loadWordList();
+    });
+
+    // --- ▼ SECTION 05-B: NGワード（JP側タイトルの部分一致で出品しない） ▼ ---
+    const wordTableEl = document.getElementById("wordTable");
+    let wordTable = null;
+    if (wordTableEl) {
+        wordTable = $('#wordTable').DataTable({
+            pageLength: 100,
+            scrollY: "500px",
+            scrollCollapse: true,
+            paging: true,
+            autoWidth: false,
+            order: [],
+            columnDefs: [
+                { width: "15%", targets: 0 },
+                { width: "30%", targets: 1 },
+                { width: "30%", targets: 2 },
+                { width: "15%", targets: 3 },
+                { width: "10%", targets: 4, orderable: false }
+            ]
+        });
+    }
+
+    function escapeHtml(s) {
+        return String(s ?? "").replace(/[&<>"']/g, c => ({
+            "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+        }[c]));
+    }
+
+    async function loadWordList() {
+        if (!wordTable) return;
+        const el = document.getElementById("globalRegion");
+        const country_code = el ? el.value : null;
+        if (!country_code) return;
+
+        const marketLabel = document.getElementById("newWordScopeMarketLabel");
+        if (marketLabel) marketLabel.textContent = `${country_code.toUpperCase()} のみ`;
+
+        let data;
+        try {
+            const res = await fetch(`/blacklist/word/${country_code}`);
+            data = await res.json();
+            if (!res.ok || data.status !== "success") throw new Error(data.message || res.status);
+        } catch (e) {
+            console.error("blacklist/word load error:", e);
+            showToast("NGワード一覧の取得に失敗しました");
+            return;
+        }
+
+        wordTable.clear();
+        (data.rows || []).forEach(row => {
+            const scopeLabel = row.scope === "all" ? "共通" : `${country_code.toUpperCase()} のみ`;
+            const node = wordTable.row.add([
+                scopeLabel,
+                escapeHtml(row.word),
+                escapeHtml(row.note || ""),
+                escapeHtml(row.created_at || ""),
+                `<button class="btn-red btn-word-delete">削除</button>`
+            ]).node();
+            node.dataset.id = row.id;
+            node.dataset.word = row.word;
+            node.dataset.scope = row.scope;
+        });
+        wordTable.draw();
+    }
+
+    document.getElementById("addWordBtn")?.addEventListener("click", async () => {
+        const btn = document.getElementById("addWordBtn");
+        const word = document.getElementById("newWord").value.trim();
+        const note = document.getElementById("newWordNote").value.trim();
+        const scope = document.querySelector('input[name="newWordScope"]:checked')?.value || "all";
+        const el = document.getElementById("globalRegion");
+        const country_code = el ? el.value : null;
+
+        if (!word) {
+            alert("NGワードを入力してください");
+            return;
+        }
+        if (!country_code) {
+            alert("リージョンが取得できません");
+            return;
+        }
+
+        const scopeText = scope === "all" ? "共通（全マーケット）" : `${country_code.toUpperCase()} のみ`;
+        if (!confirm(`NGワード「${word}」を ${scopeText} で追加しますか？\n\nJP側タイトルにこのワードを含む商品はすぐにINACTIVEになり、出品中ならAmazonから取り下げます。`)) return;
+
+        btn.disabled = true;
+        btn.textContent = "追加中...";
+        try {
+            const res = await fetch("/blacklist/word/add", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ country_code, word, note, scope })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.status !== "ok") {
+                alert(data.message || "追加に失敗しました");
+                return;
+            }
+            showToast("追加しました（該当商品の停止を開始しました）");
+            document.getElementById("newWord").value = "";
+            document.getElementById("newWordNote").value = "";
+            loadWordList();
+        } catch (e) {
+            console.error("blacklist/word add error:", e);
+            showToast("通信エラーが発生しました");
+        } finally {
+            btn.disabled = false;
+            btn.textContent = "追加";
+        }
+    });
+
+    wordTableEl?.addEventListener("click", async (e) => {
+        if (!e.target.classList.contains("btn-word-delete")) return;
+        const tr = e.target.closest("tr");
+        if (!tr) return;
+
+        const scopeText = tr.dataset.scope === "all" ? "共通" : "このマーケットのみ";
+        if (!confirm(`NGワード「${tr.dataset.word}」（${scopeText}）を削除しますか？\n\nこのワードで止まっていた商品は停止が解除され、次の価格更新で出品状態が決まります。`)) return;
+
+        const el = document.getElementById("globalRegion");
+        const country_code = el ? el.value : null;
+
+        e.target.disabled = true;
+        e.target.textContent = "削除中...";
+        try {
+            const res = await fetch("/blacklist/word/delete", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ id: tr.dataset.id, country_code })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.status !== "ok") {
+                showToast(`削除に失敗しました: ${data.message || res.status}`);
+                e.target.disabled = false;
+                e.target.textContent = "削除";
+                return;
+            }
+            wordTable.row(tr).remove().draw(false);
+            showToast("削除しました");
+        } catch (err) {
+            console.error("blacklist/word delete error:", err);
+            showToast("通信エラーが発生しました");
+            e.target.disabled = false;
+            e.target.textContent = "削除";
+        }
     });
 
     // --- ▼ SECTION 04: Brand一覧取得 ▼ ---
@@ -296,7 +444,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
             // ←ここが追加部分
             setTimeout(() => {
-                if (btn.dataset.tab === "brand") {
+                if (btn.dataset.tab === "word" && wordTable) {
+                    wordTable.columns.adjust();
+                } else if (btn.dataset.tab === "brand") {
                     brandTable.columns.adjust();
                 } else if (btn.dataset.tab === "asin") {
                     $('#asinTable').DataTable().columns.adjust();
@@ -310,6 +460,10 @@ document.addEventListener("DOMContentLoaded", () => {
             if (btn.dataset.tab === "report") {
                 if (commonForm) commonForm.style.display = "none";
                 loadReportCandidates();
+            } else if (btn.dataset.tab === "word") {
+                // NGワードはタブ内に専用フォーム（範囲の選択がある）
+                if (commonForm) commonForm.style.display = "none";
+                loadWordList();
             } else {
                 if (commonForm) commonForm.style.display = "flex";
                 const input = document.getElementById("newMain");
