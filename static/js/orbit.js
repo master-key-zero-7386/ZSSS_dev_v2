@@ -262,7 +262,9 @@ const DISPATCH_COLUMNS = [
     { key: "request_date", label: "依頼日" },  // 仕入日を入れると自動反映
     { key: "arrival_date", label: "到着予定", editable: "date", holidayInput: true },
     { key: "purchase_price", label: "仕入価格(円)", editable: "number" },
-    { key: "invoice_price_jpy", label: "インボイス価格(円)" },  // 販売額の97%。自動算定のみ
+    // 空欄＝販売額の97%を自動算定（薄字で表示）。一部返金予定などで実取引額が違う場合だけ手入力。
+    // 手入力値は依頼書・ZSSS_RAW の invoice_price_jpy にサーバ側で反映される。
+    { key: "invoice_price_override_jpy", label: "インボイス価格(円)", editable: "number", placeholderKey: "invoice_price_auto_jpy" },
     { key: "points", label: "ポイント", editable: "number" },
     { key: "jan_code", label: "JAN", editable: "text" },
     // ASINの右に「過去の販売回数」を表示（0＝初売れは赤。キャンセル時の返品対応でAmazon仕入れが基本になるため仕入先選定の目安）
@@ -334,7 +336,7 @@ const DISPATCH_DETAIL_SECTIONS = [
         "supplier", "supplier_shop_name", "supplier_order_number", "supplier_link",
         "procurement_credit_card",  // リンクと仕入日の間（利用クレカ選択）
         "procurement_date", "request_date", "arrival_date",
-        "purchase_price", "invoice_price_jpy", "points",
+        "purchase_price", "invoice_price_override_jpy", "points",
     ] },
     // agent_thankyou_letter（出荷に関する通知）は展開部の先頭に全幅アラートで別表示（長文でも全文が読める）
     { key: "agent", label: "代行会社", keys: [
@@ -1447,9 +1449,11 @@ const DISPATCH_INPLACE_FIELDS = new Set([
     "trouble_memo",
 ]);
 
+const ORBIT_NUMERIC_MANUAL_FIELDS = new Set(["purchase_price", "points", "invoice_price_override_jpy"]);
+
 function saveManualField(orderItemId, field, value, onDone) {
     const payload = { order_item_id: orderItemId };
-    payload[field] = (field === "purchase_price" || field === "points")
+    payload[field] = ORBIT_NUMERIC_MANUAL_FIELDS.has(field)
         ? (value ? parseFloat(value) : null)
         : (value || null);
 
@@ -2475,7 +2479,7 @@ window.initOrbit = function () {
             const r = ordersRowsCache.find(x => String(x.order_item_id) === String(orderItemId));
             if (r) {
                 rememberDispatchAutoValues(r);  // overrideを書き換える前に自動補正後の値を控える
-                r[field] = (field === "purchase_price" || field === "points")
+                r[field] = ORBIT_NUMERIC_MANUAL_FIELDS.has(field)
                     ? (value === "" || value == null ? null : parseFloat(value))
                     : (value || null);
                 if (field === "jan_code") r.jan_from_history = false;
@@ -3483,7 +3487,7 @@ window.initOrbit = function () {
             const r = dispatchRowsCache.find(x => String(x.order_item_id) === String(orderItemId));
             if (r) {
                 rememberDispatchAutoValues(r);  // overrideを書き換える前に自動補正後の値を控える
-                r[field] = (field === "purchase_price" || field === "points")
+                r[field] = ORBIT_NUMERIC_MANUAL_FIELDS.has(field)
                     ? (value === "" || value == null ? null : parseFloat(value))
                     : (value || null);
                 // JANを手入力したらサーバ側で jan_from_history が False になる（淡色マークが外れる）

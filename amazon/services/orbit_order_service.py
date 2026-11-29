@@ -615,6 +615,8 @@ _RAW_SHEET_SKIP_KEYS = {
     "doc_template_ids",
     # 決済レポートの返金（利益分析の表示用）
     "refund_total", "refund_used_jpy",
+    # インボイス価格の手修正（値そのものは invoice_price_jpy に反映済みで出る）
+    "invoice_price_override_jpy", "invoice_price_is_manual", "invoice_price_auto_jpy",
 }
 
 _RAW_SHEET_EXTRA_COLUMNS = [
@@ -1134,6 +1136,7 @@ def _apply_settlement_profit(row, *, settlement_summary, fx_cache):
     row["sale_price_used_currency"] = gross_used_currency
     row["sale_price_used_jpy"] = None
     row["invoice_price_jpy"] = None
+    row["invoice_price_is_manual"] = False
 
     if gross_used is not None:
         if gross_used_currency == "JPY":
@@ -1146,6 +1149,13 @@ def _apply_settlement_profit(row, *, settlement_summary, fx_cache):
         if gross_used_jpy is not None:
             row["sale_price_used_jpy"] = gross_used_jpy
             row["invoice_price_jpy"] = round(gross_used_jpy * 0.97)
+    row["invoice_price_auto_jpy"] = row["invoice_price_jpy"]  # 入力欄の薄字（自動算定値）表示用
+
+    # 手修正があればそちらを優先（一部返金予定など、実取引額が注文額と違う場合）。
+    # 依頼書・ZSSS_RAW とも invoice_price_jpy を出すので、ここで差し替えれば両方に効く。
+    if row.get("invoice_price_override_jpy") is not None:
+        row["invoice_price_jpy"] = round(row["invoice_price_override_jpy"])
+        row["invoice_price_is_manual"] = True
 
     if net_used is None:
         return
@@ -2395,7 +2405,7 @@ def import_fee_data(user_id: int, rows: list) -> dict:
 
 # --- ▼ SECTION 06: JAN・仕入価格の手入力更新 ▼ ---
 MANUAL_FIELDS = [
-    "jan_code", "purchase_price",
+    "jan_code", "purchase_price", "invoice_price_override_jpy",
     "request_date", "shipping_type", "tracking_number", "remarks", "remarks_2", "remarks_3",
     "supplier", "supplier_order_number", "supplier_shop_name", "procurement_date", "arrival_date",
     "procurement_credit_card",
@@ -2410,7 +2420,7 @@ MANUAL_FIELDS = [
 ]
 
 NUMERIC_MANUAL_FIELDS = {
-    "purchase_price", "points",
+    "purchase_price", "points", "invoice_price_override_jpy",
     "manual_length_cm", "manual_width_cm", "manual_height_cm", "manual_weight_kg",
 }
 

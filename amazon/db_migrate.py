@@ -703,6 +703,8 @@ ORBIT_ORDERS_COLUMNS = {
     "jan_from_history": "BOOLEAN",         # jan_codeを取込時に同ASINの過去注文から自動補完した場合True。
                                           # 手入力・手修正でFalseに戻す（発注管理タブで淡色表示の判定用）
     "purchase_price": "REAL",              # 仕入れ価格
+    "invoice_price_override_jpy": "REAL",  # インボイス価格(円)の手修正。NULLなら販売額×97%の自動算定
+                                          # （一部返金予定など、実取引額が注文額と違う場合用）
 
     # --- 出荷前の概算利益用（SP-API手数料見積り。取得ボタンで都度キャッシュ） ---
     "fee_estimate_amount": "REAL",
