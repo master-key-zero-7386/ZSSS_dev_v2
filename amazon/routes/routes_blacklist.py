@@ -831,6 +831,91 @@ def add_blacklist_word():
     return jsonify({"status": "ok"})
 
 
+def _get_country_code_by_marketplace(user_id, region_marketplace_id):
+    conn_m = get_conn("a_marketplaces.db")
+    try:
+        cur_m = conn_m.cursor()
+        cur_m.execute("""
+            SELECT LOWER(country_code) AS country_code
+            FROM marketplaces
+            WHERE user_id = %s AND marketplace_id = %s
+            LIMIT 1
+        """, (user_id, region_marketplace_id))
+        mp = cur_m.fetchone()
+    finally:
+        conn_m.close()
+    return mp["country_code"] if mp else None
+
+
+def _word_apply_targets(user_id, region_marketplace_id):
+    """そのワードの範囲で反映が必要な国（共通なら全マーケット）。"""
+    if region_marketplace_id == NG_WORD_SCOPE_ALL:
+        return _get_user_country_codes(user_id)
+    cc = _get_country_code_by_marketplace(user_id, region_marketplace_id)
+    return [cc] if cc else []
+
+
+@blacklist_bp.post("/blacklist/word/update")
+def update_blacklist_word():
+    """ワード・範囲・メモを編集。ワードか範囲が変わったら、変更前と変更後の両方の範囲に即時反映。"""
+    data = request.get_json() or {}
+
+    user_id = session.get("user_id")
+    country_code = (data.get("country_code") or "").lower()
+    row_id = data.get("id")
+    word = (data.get("word") or "").strip()
+    note = data.get("note")
+    scope = (data.get("scope") or "").lower()
+
+    if not user_id or not country_code or not row_id or not word or scope not in ("all", "market"):
+        return jsonify({"status": "error", "message": "入力が不足しています"}), 400
+
+    if scope == "all":
+        new_mp = NG_WORD_SCOPE_ALL
+    else:
+        new_mp = _get_region_marketplace_id(user_id, country_code)
+        if not new_mp:
+            return jsonify({"status": "error", "message": "marketplace_id not found"}), 400
+
+    conn = get_conn("a_blacklist_word.db")
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT region_marketplace_id, word
+            FROM blacklist_word
+            WHERE id = %s AND user_id = %s
+        """, (row_id, user_id))
+        old = cur.fetchone()
+        if not old:
+            return jsonify({"status": "error", "message": "対象が見つかりません"}), 404
+
+        cur.execute("""
+            UPDATE blacklist_word
+            SET word = %s, region_marketplace_id = %s, note = %s
+            WHERE id = %s AND user_id = %s
+        """, (word, new_mp, note, row_id, user_id))
+        conn.commit()
+    except UniqueViolation:
+        conn.rollback()
+        return jsonify({"status": "error", "message": "同じ範囲に同じワードが既に登録されています"})
+    finally:
+        conn.close()
+
+    # メモだけの変更なら商品の再判定はしない
+    if old["word"] != word or old["region_marketplace_id"] != new_mp:
+        targets = []
+        for cc in _word_apply_targets(user_id, old["region_marketplace_id"]) + _word_apply_targets(user_id, new_mp):
+            if cc not in targets:
+                targets.append(cc)
+        threading.Thread(
+            target=_apply_blacklist_update_many,
+            args=(user_id, targets),
+            daemon=True
+        ).start()
+
+    return jsonify({"status": "ok"})
+
+
 @blacklist_bp.post("/blacklist/word/delete")
 def delete_blacklist_word():
     data = request.get_json() or {}

@@ -256,11 +256,17 @@ document.addEventListener("DOMContentLoaded", () => {
                 escapeHtml(row.word),
                 escapeHtml(row.note || ""),
                 escapeHtml(row.created_at || ""),
-                `<button class="btn-red btn-word-delete">削除</button>`
+                // ※ btn-edit / btn-save / btn-cancel / btn-delete はブランド・ASIN用の共通クリック処理が
+                //   拾ってしまうので、NGワードは別のクラス名にする
+                `<button class="btn-blue btn-word-edit">編集</button>
+                 <button class="btn-blue btn-word-save" style="display:none;">保存</button>
+                 <button class="btn-blue btn-word-cancel" style="display:none;">キャンセル</button>
+                 <button class="btn-red btn-word-delete">削除</button>`
             ]).node();
             node.dataset.id = row.id;
             node.dataset.word = row.word;
             node.dataset.scope = row.scope;
+            node.dataset.note = row.note || "";
         });
         wordTable.draw();
     }
@@ -308,6 +314,109 @@ document.addEventListener("DOMContentLoaded", () => {
         } finally {
             btn.disabled = false;
             btn.textContent = "追加";
+        }
+    });
+
+    function wordScopeLabel(scope) {
+        const cc = (document.getElementById("globalRegion")?.value || "").toUpperCase();
+        return scope === "all" ? "共通" : `${cc} のみ`;
+    }
+
+    function setWordRowEditing(tr, editing) {
+        tr.querySelector(".btn-word-edit").style.display = editing ? "none" : "inline-block";
+        tr.querySelector(".btn-word-delete").style.display = editing ? "none" : "inline-block";
+        tr.querySelector(".btn-word-save").style.display = editing ? "inline-block" : "none";
+        tr.querySelector(".btn-word-cancel").style.display = editing ? "inline-block" : "none";
+    }
+
+    function renderWordRowView(tr) {
+        const cells = tr.querySelectorAll("td");
+        cells[0].textContent = wordScopeLabel(tr.dataset.scope);
+        cells[1].textContent = tr.dataset.word;
+        cells[2].textContent = tr.dataset.note;
+        setWordRowEditing(tr, false);
+        // 並べ替え・検索が編集後の値で動くよう DataTables の内部データも更新
+        wordTable?.row(tr).invalidate("dom");
+    }
+
+    // --- 編集 / キャンセル / 保存（ワード・範囲・メモ全部編集可） ---
+    wordTableEl?.addEventListener("click", async (e) => {
+        const tr = e.target.closest("tr");
+        if (!tr) return;
+        const cells = tr.querySelectorAll("td");
+
+        if (e.target.classList.contains("btn-word-edit")) {
+            const cc = (document.getElementById("globalRegion")?.value || "").toUpperCase();
+            cells[0].innerHTML = `
+                <select class="word-edit-scope">
+                    <option value="all"${tr.dataset.scope === "all" ? " selected" : ""}>共通</option>
+                    <option value="market"${tr.dataset.scope === "market" ? " selected" : ""}>${escapeHtml(cc)} のみ</option>
+                </select>`;
+            cells[1].innerHTML = `<input type="text" class="word-edit-word" style="width:100%;" value="${escapeHtml(tr.dataset.word)}">`;
+            cells[2].innerHTML = `<input type="text" class="word-edit-note" style="width:100%;" value="${escapeHtml(tr.dataset.note)}">`;
+            setWordRowEditing(tr, true);
+            return;
+        }
+
+        if (e.target.classList.contains("btn-word-cancel")) {
+            renderWordRowView(tr);
+            return;
+        }
+
+        if (e.target.classList.contains("btn-word-save")) {
+            const scope = cells[0].querySelector(".word-edit-scope")?.value || tr.dataset.scope;
+            const word = (cells[1].querySelector(".word-edit-word")?.value || "").trim();
+            const note = (cells[2].querySelector(".word-edit-note")?.value || "").trim();
+            const country_code = document.getElementById("globalRegion")?.value || null;
+
+            if (!word) {
+                alert("NGワードを入力してください");
+                return;
+            }
+
+            const wordChanged = word !== tr.dataset.word;
+            const scopeChanged = scope !== tr.dataset.scope;
+            if (!wordChanged && !scopeChanged && note === tr.dataset.note) {
+                renderWordRowView(tr);
+                return;
+            }
+
+            const lines = [];
+            if (wordChanged) lines.push(`ワード：${tr.dataset.word} → ${word}`);
+            if (scopeChanged) lines.push(`範囲：${wordScopeLabel(tr.dataset.scope)} → ${wordScopeLabel(scope)}`);
+            if (note !== tr.dataset.note) lines.push(`メモ：${tr.dataset.note || "（なし）"} → ${note || "（なし）"}`);
+            const effect = (wordChanged || scopeChanged)
+                ? "\n\n保存するとすぐに反映します（新しい条件に該当する商品は停止・取り下げ、外れた商品は停止解除）。"
+                : "";
+            if (!confirm(`NGワードを変更しますか？\n\n${lines.join("\n")}${effect}`)) return;
+
+            const btn = e.target;
+            btn.disabled = true;
+            btn.textContent = "保存中...";
+            try {
+                const res = await fetch("/blacklist/word/update", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ id: tr.dataset.id, country_code, word, note, scope })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.status !== "ok") {
+                    alert(data.message || "保存に失敗しました");
+                    return;
+                }
+                tr.dataset.word = word;
+                tr.dataset.scope = scope;
+                tr.dataset.note = note;
+                renderWordRowView(tr);
+                showToast("保存しました");
+            } catch (err) {
+                console.error("blacklist/word update error:", err);
+                showToast("通信エラーが発生しました");
+            } finally {
+                btn.disabled = false;
+                btn.textContent = "保存";
+            }
+            return;
         }
     });
 
