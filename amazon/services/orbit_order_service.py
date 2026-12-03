@@ -2193,7 +2193,7 @@ def get_asin_shipping_history(user_id: int, asin: str) -> list:
         cur = conn.cursor()
         cur.execute(
             f"""
-            SELECT sku, agent_serial_no, shipping_type, agent_weight_recorded_date, shipped_completed,
+            SELECT order_item_id, sku, agent_serial_no, shipping_type, agent_weight_recorded_date, shipped_completed,
                    agent_confirmed_weight, agent_shipping_fee_total,
                    supplier, supplier_shop_name, purchase_price
             FROM {table}
@@ -2206,6 +2206,9 @@ def get_asin_shipping_history(user_id: int, asin: str) -> list:
                 continue
             carrier = (r["shipping_type"] or "").split("_")[0] or None
             rows.append({
+                # N番クリックで発注管理/仕入管理の該当行へジャンプするため。アーカイブ済みは画面に行が無いので飛べない
+                "order_item_id": r["order_item_id"],
+                "archived": table == "orbit_procurement_history",
                 "agent_serial_no": r["agent_serial_no"],
                 "carrier": carrier,
                 # 発送日＝代行会社が実際に出荷した日（一覧の「代行出荷日」）。notified_atは代行への通知CSV出力日時で別物

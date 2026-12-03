@@ -923,6 +923,24 @@ input.orbit-serial-dup {
   display: none !important;
 }
 
+/* 発送・仕入実績照会のN番リンク → 該当注文行へジャンプして黄色く光らせる */
+.orbit-history-jump {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #1a5fd0;
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
+@keyframes orbitJumpFlash {
+  0%, 60% { background-color: #ffe866; }
+  100%    { background-color: transparent; }
+}
+.orbit-jump-flash > td {
+  animation: orbitJumpFlash 3s ease-out;
+}
+
 /* 売上トレンド */
 /* ===== 利益分析 ===== */
 #orbit-pane-profit .orbit-profit-summary { flex: none; margin: 4px 0 8px; }

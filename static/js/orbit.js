@@ -66,8 +66,16 @@ function openAsinShippingHistoryModal(asin) {
                     const unconfirmed = r.shipped ? "未確定" : "";
                     const shop = r.supplier_shop_name ? `（${orbitEscapeHtml(r.supplier_shop_name)}）` : "";
                     const price = r.purchase_price != null ? `¥${Math.round(r.purchase_price).toLocaleString()}` : "";
+                    // 現行注文はN番クリックで発注管理（仕入管理表示中ならそちら）の該当行へジャンプ。
+                    // アーカイブ済みは画面に行が無いので飛べない
+                    const serial = orbitEscapeHtml(r.agent_serial_no ?? "");
+                    const serialHtml = r.archived
+                        ? `${serial} <span style="color:#888; font-size:0.85em;">(アーカイブ)</span>`
+                        : (r.order_item_id
+                            ? `<button type="button" class="orbit-history-jump" data-confirm="jump:${orbitEscapeHtml(r.order_item_id)}" title="この注文の行へ移動">${serial}</button>`
+                            : serial);
                     return `<tr>
-                    <td style="padding:4px;">${orbitEscapeHtml(r.agent_serial_no ?? "")}</td>
+                    <td style="padding:4px;">${serialHtml}</td>
                     <td style="padding:4px;">${orbitEscapeHtml(r.carrier ?? "")}</td>
                     <td style="padding:4px;">${r.shipped ? orbitEscapeHtml(r.shipped_date || "") : "出荷前"}</td>
                     <td style="padding:4px; text-align:right;">${r.agent_confirmed_weight ? orbitEscapeHtml(r.agent_confirmed_weight) : unconfirmed}</td>
@@ -100,11 +108,59 @@ function openAsinShippingHistoryModal(asin) {
                     <button type="button" class="ui-confirm-btn ui-confirm-btn-cancel" data-confirm="close">閉じる</button>
                 </div>
             `;
-            showConfirmModal({ contentHtml: html });
+            const closed = showConfirmModal({ contentHtml: html });
             const modal = document.getElementById("uiConfirmModal");
             if (modal) { modal.style.width = "860px"; modal.style.maxWidth = "95vw"; }
+            closed.then(result => {
+                if (typeof result === "string" && result.startsWith("jump:")) {
+                    jumpToOrbitOrderRow(result.slice("jump:".length));
+                }
+            });
         })
         .catch(err => console.error("asin_shipping_history error:", err));
+}
+
+// 発注管理（仕入管理タブ表示中なら仕入管理）の該当注文行へスクロールし、数秒間黄色く光らせる。
+// 検索・マーケット・セラーメモONの絞り込みで隠れていたら、絞り込みを解除してから飛ぶ。
+function jumpToOrbitOrderRow(orderItemId) {
+    if (!orderItemId) return;
+    const procPane = document.getElementById("orbit-pane-procurement");
+    const onProcurement = procPane?.classList.contains("active");
+    const paneId = onProcurement ? "orbit-pane-procurement" : "orbit-pane-dispatch";
+    const pane = document.getElementById(paneId);
+    if (!pane) return;
+
+    const esc = CSS.escape(orderItemId);
+    const findRow = () => pane.querySelector(
+        `table > tbody > tr[data-order-item-id="${esc}"]:not(.orbit-acc-detail)`
+    );
+    const row = findRow();
+    if (!row) {
+        alert("この注文の行が見つかりませんでした（再読込すると出ることがあります）");
+        return;
+    }
+
+    if (!onProcurement) {
+        document.querySelector(`.st-subtab-btn[data-target="${paneId}"]`)?.click();
+    }
+
+    const go = () => {
+        const target = findRow();
+        if (!target) return;
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+        target.classList.remove("orbit-jump-flash");
+        void target.offsetWidth; // 連続で同じ行に飛んだときもアニメーションをやり直す
+        target.classList.add("orbit-jump-flash");
+        setTimeout(() => target.classList.remove("orbit-jump-flash"), 3000);
+    };
+
+    if (row.classList.contains("orbit-search-hidden")) {
+        // クリアボタンの処理（入力・マーケット・セラーメモONを全部解除）を流用。反映は次フレームなので待ってから飛ぶ
+        document.getElementById("orbit-search-clear-btn")?.click();
+        requestAnimationFrame(() => requestAnimationFrame(go));
+    } else {
+        requestAnimationFrame(go);
+    }
 }
 
 // --- ▼ SECTION 00: 表示列定義 ▼ ---
