@@ -147,11 +147,9 @@ function jumpToOrbitOrderRow(orderItemId) {
     const go = () => {
         const target = findRow();
         if (!target) return;
+        orbitJumpTargetId = orderItemId;
+        applyOrbitJumpMark();
         target.scrollIntoView({ behavior: "smooth", block: "center" });
-        target.classList.remove("orbit-jump-flash");
-        void target.offsetWidth; // 連続で同じ行に飛んだときもアニメーションをやり直す
-        target.classList.add("orbit-jump-flash");
-        setTimeout(() => target.classList.remove("orbit-jump-flash"), 3000);
     };
 
     if (row.classList.contains("orbit-search-hidden")) {
@@ -162,6 +160,47 @@ function jumpToOrbitOrderRow(orderItemId) {
         requestAnimationFrame(go);
     }
 }
+
+// ジャンプ先の印（行を太枠で囲み、N番横に「◀ジャンプ先」）。時間では消さず、次のジャンプかページ再読込まで残す。
+// 出荷済み・キャンセル・マーケット色は td 背景を !important で固定しているため、背景色ではなく
+// 内側の影（box-shadow）で枠を描く。印は常に1行だけ。行の描き直し（再読込・1行更新・並び替え）で
+// 消えないよう、tbody の差し替えを監視して付け直す。
+let orbitJumpTargetId = null;
+
+function applyOrbitJumpMark() {
+    document.querySelectorAll(".orbit-page tr.orbit-jump-target").forEach(tr => {
+        if (tr.dataset.orderItemId !== orbitJumpTargetId) tr.classList.remove("orbit-jump-target");
+    });
+    document.querySelectorAll(".orbit-page .orbit-jump-label").forEach(el => {
+        if (el.closest("tr")?.dataset.orderItemId !== orbitJumpTargetId) el.remove();
+    });
+    if (!orbitJumpTargetId) return;
+
+    const esc = CSS.escape(orbitJumpTargetId);
+    document.querySelectorAll(
+        `.orbit-page table > tbody > tr[data-order-item-id="${esc}"]:not(.orbit-acc-detail)`
+    ).forEach(tr => {
+        tr.classList.add("orbit-jump-target");
+        const cell = tr.querySelector("td.orbit-serial-cell");
+        if (cell && !cell.querySelector(".orbit-jump-label")) {
+            cell.insertAdjacentHTML("beforeend", `<span class="orbit-jump-label">◀ジャンプ先</span>`);
+        }
+    });
+}
+
+(function watchOrbitJumpMark() {
+    const page = document.querySelector(".orbit-page");
+    if (!page) return;
+    let pending = false;
+    const observer = new MutationObserver(() => {
+        if (!orbitJumpTargetId || pending) return;
+        pending = true;
+        requestAnimationFrame(() => { pending = false; applyOrbitJumpMark(); });
+    });
+    page.querySelectorAll(".st-subtab-pane table > tbody").forEach(tbody => {
+        observer.observe(tbody, { childList: true });
+    });
+})();
 
 // --- ▼ SECTION 00: 表示列定義 ▼ ---
 // 受注一覧＝Amazonデータの取込・管理専用（市場別）。

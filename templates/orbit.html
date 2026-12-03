@@ -933,12 +933,26 @@ input.orbit-serial-dup {
   cursor: pointer;
   font: inherit;
 }
-@keyframes orbitJumpFlash {
-  0%, 60% { background-color: #ffe866; }
-  100%    { background-color: transparent; }
+/* ジャンプ先の行：背景色は出荷済み等の !important に負けるので、内側の影で太枠を描く（次のジャンプ/再読込まで残る） */
+.orbit-page table tbody tr.orbit-jump-target > td {
+  box-shadow: inset 0 3px 0 #1565c0, inset 0 -3px 0 #1565c0;
 }
-.orbit-jump-flash > td {
-  animation: orbitJumpFlash 3s ease-out;
+.orbit-page table tbody tr.orbit-jump-target > td:first-child {
+  box-shadow: inset 4px 0 0 #1565c0, inset 0 3px 0 #1565c0, inset 0 -3px 0 #1565c0;
+}
+.orbit-page table tbody tr.orbit-jump-target > td:last-child {
+  box-shadow: inset -4px 0 0 #1565c0, inset 0 3px 0 #1565c0, inset 0 -3px 0 #1565c0;
+}
+.orbit-jump-label {
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: #1565c0;
+  color: #fff;
+  font-size: 0.6em;
+  font-weight: bold;
+  white-space: nowrap;
+  vertical-align: middle;
 }
 
 /* 売上トレンド */
