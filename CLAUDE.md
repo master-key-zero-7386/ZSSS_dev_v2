@@ -82,6 +82,11 @@ override_seller, admin/admin_market, api_raw_check, shipping, pricing_v2).
   （手動固定価格でも例外なし）→ listed なら Amazon から取り下げ。空欄の上限は判定しない。長尺は FedEx/DHL で
   大きな追加料金（FedExは121cm超で最低18kg課金）や発送不可になるため（2026-11-26 ユーザー決定）。出品管理の
   「サイズ制限NGのみ」絞り込み（`ems_ng_only`）も同じ基準。
+- **送料比率の上限 → INACTIVE(SHIP_RATIO)** (`shipping_calc.calc_ship_ratio` / `get_ship_ratio_limit`). Pricing設定の
+  「送料比率の上限」（配送先国別、`shipping_config.ship_ratio_limit_enabled/percent`）。送料の合計（国際送料×(1+燃油)＋
+  外注費＋その他経費）÷ 税抜の出品価格 が上限超えなら `update_listing_price` が INACTIVE（手動固定価格も例外なし）。
+  SIZE_LIMIT と違い値段・為替次第で変わるので、下回れば次の計算で自動で戻る。OFF でも上限値は残す。AU で安くて重い商品が
+  送料の上振れで赤字になるため（2026-12-04 ユーザー決定、目安 40%）。「対象件数を確認」は `/pricing/ship_ratio_preview`（読むだけ）。
 - **ORBIT 送料検証** (`services/orbit_ship_check_service.py`). `orbit_orders.est_*` freezes the
   predicted shipping fee / billable weight / carrier the first time an order is calculated, so later
   rate-table or weight-class edits don't rewrite the baseline. Never recompute or overwrite `est_*` once

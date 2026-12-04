@@ -30,6 +30,50 @@ CARRIER_LIMIT_FIELDS = [
 ]
 CARRIER_LIMIT_COLUMNS = [col for _, _, col in CARRIER_LIMIT_FIELDS]
 
+# --- ▼ SECTION 00-2: 送料比率の上限（配送先国別） ▼ ---
+# 送料比率 = 送料の合計（国際送料×(1+燃油) + 発送外注費 + その他経費）÷ 税抜の出品価格（どちらも円）。
+# ON の国で上限を超えたら pricing で INACTIVE（理由 SHIP_RATIO）。安くて重い商品は、送料が予想より
+# 少し高く出ただけで最低利益が消えて赤字になるため（2026-12 AU：40%超の注文は 25件中24件赤字）。
+# OFF の国・上限が空欄の国は判定しない。
+SHIP_RATIO_COLUMNS = ["ship_ratio_limit_enabled", "ship_ratio_limit_percent"]
+
+
+def calc_ship_ratio(ship_total_home, final_price, exchange_rate, gst_rate_percent):
+    """送料比率（%）。計算できなければ None（純計算）。
+    ship_total_home: 送料の合計（HOME通貨＝円） / final_price: 出品価格（税込・現地通貨）
+    exchange_rate: 1現地通貨あたりのHOME通貨（price_calculator と同じ向き）"""
+    try:
+        ship = float(ship_total_home)
+        price = float(final_price)
+        fx = float(exchange_rate)
+        g = float(gst_rate_percent or 0) / 100
+    except (TypeError, ValueError):
+        return None
+    if price <= 0 or fx <= 0:
+        return None
+    sale_ex_tax_home = price / (1 + g) * fx
+    return round(ship / sale_ex_tax_home * 100, 1)
+
+
+def get_ship_ratio_limit(user_id: int, country_code: str):
+    """ON で上限が入っていれば上限（%）、それ以外は None（判定しない）"""
+    from amazon.db import get_conn
+    conn = get_conn("a_pricing_settings.db")
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT ship_ratio_limit_enabled, ship_ratio_limit_percent
+            FROM shipping_config
+            WHERE user_id = %s AND UPPER(country_code) = UPPER(%s)
+        """, (user_id, country_code))
+        row = cur.fetchone()
+    finally:
+        conn.close()
+    if not row or not row["ship_ratio_limit_enabled"]:
+        return None
+    limit = _to_float_or_none(row["ship_ratio_limit_percent"])
+    return limit if limit and limit > 0 else None
+
 
 def _to_float_or_none(v):
     if v is None or v == "":
@@ -63,7 +107,7 @@ def get_shipping_config():
 
         # --- キャリア別サイズ上限（配送先国別。国別に登録が無ければ未設定扱い） ---
         cur.execute(f"""
-            SELECT {", ".join(CARRIER_LIMIT_COLUMNS)}
+            SELECT {", ".join(CARRIER_LIMIT_COLUMNS + SHIP_RATIO_COLUMNS)}
             FROM shipping_config
             WHERE user_id=%s AND UPPER(country_code)=%s
         """, (user_id, country_code))
@@ -79,6 +123,9 @@ def get_shipping_config():
         }
         for col in CARRIER_LIMIT_COLUMNS:
             data[col] = limit_row[col] if limit_row else None
+        # 送料比率の上限（配送先国別）
+        data["ship_ratio_limit_enabled"] = bool(limit_row and limit_row["ship_ratio_limit_enabled"])
+        data["ship_ratio_limit_percent"] = limit_row["ship_ratio_limit_percent"] if limit_row else None
 
         return jsonify({"status": "success", "data": data}), 200
 
@@ -296,6 +343,16 @@ def update_shipping_config():
               {update_sql},
               updated_at=%s
         """, (user_id, ems_country_code, *limit_values, now_utc, now_utc))
+
+        # --- ▼ 送料比率の上限（配送先国別。キーが送られてきた時だけ保存＝古い画面から保存しても消さない） ▼ ---
+        if "ship_ratio_limit_enabled" in data:
+            ratio_enabled = 1 if data.get("ship_ratio_limit_enabled") else 0
+            ratio_percent = _to_float_or_none(data.get("ship_ratio_limit_percent"))
+            cur.execute("""
+                UPDATE shipping_config
+                SET ship_ratio_limit_enabled = %s, ship_ratio_limit_percent = %s, updated_at = %s
+                WHERE user_id = %s AND UPPER(country_code) = %s
+            """, (ratio_enabled, ratio_percent, now_utc, user_id, ems_country_code))
 
         conn.commit()
         conn.close()

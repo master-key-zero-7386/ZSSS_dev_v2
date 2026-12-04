@@ -60,6 +60,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
         // キャリア別サイズ上限（配送先国別）
         SIZE_LIMIT_FIELDS.forEach(([inputId, key]) => set(inputId, cfg[key]));
+
+        // 送料比率の上限（配送先国別）
+        const ratioOn = document.getElementById("ship_ratio_limit_enabled");
+        if (ratioOn) ratioOn.checked = !!cfg.ship_ratio_limit_enabled;
+        set("ship_ratio_limit_percent", cfg.ship_ratio_limit_percent);
+        const ratioMsg = document.getElementById("ship_ratio_preview_msg");
+        if (ratioMsg) ratioMsg.textContent = "";
       })
       .catch(err => console.error("[ERR] loadShippingConfigV2:", err));
   };
@@ -87,6 +94,15 @@ document.addEventListener("DOMContentLoaded", () => {
       const v = document.getElementById(inputId)?.value;
       payload[key] = v ? parseFloat(v) : null;
     });
+    // 送料比率の上限（配送先国別）。ON なのに上限が空なら保存しない（何も止まらないのに ON に見えるため）
+    const ratioOn = !!document.getElementById("ship_ratio_limit_enabled")?.checked;
+    const ratioVal = document.getElementById("ship_ratio_limit_percent")?.value;
+    if (ratioOn && !(parseFloat(ratioVal) > 0)) {
+      window.showToast?.("送料比率の上限を ON にするときは、上限（％）を入れてください", "error");
+      return;
+    }
+    payload.ship_ratio_limit_enabled = ratioOn;
+    payload.ship_ratio_limit_percent = ratioVal ? parseFloat(ratioVal) : null;
 
     const res = await fetch("/amazon/update_shipping_config", {
       method: "POST",
@@ -110,6 +126,39 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   };
  
+  // # === ▼ SECTION 02-2: 送料比率の上限 ― 対象件数の確認（保存はしない） ▼ ===
+  const ratioBtn = document.getElementById("ship_ratio_preview_btn");
+  if (ratioBtn) {
+    ratioBtn.addEventListener("click", async () => {
+      const msg = document.getElementById("ship_ratio_preview_msg");
+      const region = document.getElementById("globalRegion")?.value;
+      const percent = parseFloat(document.getElementById("ship_ratio_limit_percent")?.value);
+      const show = (text, color) => { msg.textContent = text; msg.style.color = color || "#333"; };
+      if (!region || region === "ALL") { show("上部で国を選んでください", "#c62828"); return; }
+      if (!(percent > 0)) { show("上限（％）を入れてください", "#c62828"); return; }
+
+      const label = ratioBtn.textContent;
+      ratioBtn.disabled = true;
+      ratioBtn.textContent = "集計中...";
+      try {
+        const res = await fetch(`/pricing/ship_ratio_preview?country_code=${encodeURIComponent(region)}&percent=${percent}&_=${Date.now()}`);
+        const json = await res.json();
+        if (json.status !== "success") throw new Error(json.message || "集計に失敗しました");
+        const d = json.data;
+        const n = (v) => Number(v).toLocaleString();
+        show(`${region}・上限${d.limit}%：出品中 ${n(d.listed_total)}件のうち ${n(d.listed_over)}件、`
+          + `出品前 ${n(d.pre_total)}件のうち ${n(d.pre_over)}件が対象（ON にすると INACTIVE）`
+          + (d.unknown ? `　※送料を計算できない ${n(d.unknown)}件は除外` : ""), "#1565c0");
+      } catch (e) {
+        console.error("[ship_ratio_preview]", e);
+        show(e.message || "集計に失敗しました", "#c62828");
+      } finally {
+        ratioBtn.disabled = false;
+        ratioBtn.textContent = label;
+      }
+    });
+  }
+
   // ★ 最後に呼ぶ
   // loadShippingConfigV2();
 

@@ -478,6 +478,9 @@ SHIPPING_CONFIG_COLUMNS = {
     "dhl_max_longest_side_cm": "REAL",           # DHL上限：最長辺
     "dhl_max_second_side_cm": "REAL",            # DHL上限：2番目に長い辺
     "dhl_max_length_plus_girth_cm": "REAL",      # DHL上限：最長辺＋胴回り合計
+    # --- 送料比率の上限（配送先国別。ON で 送料÷税抜出品価格 が上限超え → INACTIVE: SHIP_RATIO） ---
+    "ship_ratio_limit_enabled": "INTEGER DEFAULT 0",  # 1=ON / 0=OFF（OFF でも上限値は残す）
+    "ship_ratio_limit_percent": "REAL",               # 上限（%）
     "updated_at": "TEXT"
 }
 

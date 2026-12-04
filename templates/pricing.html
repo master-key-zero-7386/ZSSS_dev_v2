@@ -203,6 +203,35 @@
     </section>
     <hr>
 
+    <!-- 送料比率の上限（static/js/pricing.js。判定は routes_pricing_v2.update_listing_price） -->
+    <section class="pricing-section" style="margin-bottom:40px;">
+        <h3 style="font-size:20px; font-weight:800; margin:30px 0 15px 0;">送料比率の上限</h3>
+        <div style="margin-left:25px; padding-left:20px;"> <!-- 段落 -->
+            <div style="display:flex; flex-wrap:wrap; gap:20px 40px; margin-top:10px; align-items:center;">
+                <label style="display:flex; align-items:center; gap:8px; font-weight:700; cursor:pointer;">
+                    <input id="ship_ratio_limit_enabled" type="checkbox" style="width:18px; height:18px;">
+                    ON
+                </label>
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <span style="font-weight:600;">上限</span>
+                    <input id="ship_ratio_limit_percent" class="input" type="number" step="1" min="1" placeholder="例：40" style="width:100px;">
+                    <span>％</span>
+                </div>
+                <button type="button" id="ship_ratio_preview_btn" class="btn">対象件数を確認</button>
+                <span id="ship_ratio_preview_msg" style="font-size:13px;"></span>
+            </div>
+
+            <div style="margin-top:10px; color:#666; font-size:13px; line-height:1.7;">
+                ※送料比率 ＝ 送料の合計（国際送料×(1＋燃油率)＋発送外注費＋その他経費）÷ 税抜の出品価格（どちらも円に換算）。<br>
+                ※<b style="color:#d32f2f;">ON の国で上限を超えた商品は、INACTIVE（理由：SHIP_RATIO）になり、出品中の商品はAmazonから取り下げられます（手動固定価格も例外なし）。</b><br>
+                ※値段を計算するたび（TTL・更新ボタン等）に判定し直すので、値段や為替が動いて上限を下回れば自動で戻ります。<br>
+                ※OFF の間は判定しません（上限の数字は残ります）。上部の国選択ごとに個別保存されます。<br>
+                ※「対象件数を確認」は、今の出品価格と今の送料設定で数えた目安です（保存はしません）。
+            </div>
+        </div>
+    </section>
+    <hr>
+
     <!-- 競合設定 -->
     <section class="pricing-section" style="margin-bottom:40px;">
         <h3 style="font-size:20px; font-weight:800; margin:30px 0 15px 0;">競合設定</h3>

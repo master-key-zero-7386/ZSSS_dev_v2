@@ -24,7 +24,7 @@ from amazon.db import get_conn
 from amazon.adapters.pricing_rules_adapter import PricingRulesAdapter
 from amazon.core.price_calculator import (calculate_listing_price, calculate_shipping_result, get_shipping_rate, get_shipping_config, get_pricing_master_rule)
 from amazon.core.pricing_strategy import decide_listing_price
-from amazon.shipping_calc import get_ems_limits, find_size_limit_hits
+from amazon.shipping_calc import get_ems_limits, find_size_limit_hits, get_ship_ratio_limit, calc_ship_ratio
 from amazon.core.category_fee import apply_category_fee, get_category_fee_settings, save_category_fee_settings, simulate_category_fee
 from amazon.adapters.orbit_category_fee import get_category_fee_rates
 from amazon.services.buybox_stats_service import get_buybox_overview
@@ -838,6 +838,91 @@ def get_buybox_stats():
         return jsonify({"status": "error", "message": "カート取得状況の集計でエラーが発生しました"}), 500
     return jsonify({"status": "success", "data": data})
 
+# --- ▼ SECTION 07-3 : 送料比率の上限 ― ON にしたら何件が止まるか（読むだけ。値段の計算への適用は update_listing_price） ▼ ---
+@pricing_v2_bp.route("/pricing/ship_ratio_preview", methods=["GET"])
+def get_ship_ratio_preview():
+    user_id = session.get("user_id")
+    country_code = (request.args.get("country_code") or "").upper()
+    if not user_id or not country_code or country_code == "ALL":
+        return jsonify({"status": "error", "message": "国を選んでください"}), 400
+    try:
+        limit = float(request.args.get("percent") or 0)
+    except ValueError:
+        limit = 0
+    if limit <= 0:
+        return jsonify({"status": "error", "message": "上限（%）を入れてください"}), 400
+    marketplace_id = _region_marketplace_id(country_code)
+    if not marketplace_id:
+        return jsonify({"status": "error", "message": "マーケットプレイスが見つかりません"}), 400
+    try:
+        data = _ship_ratio_preview(int(user_id), country_code, marketplace_id, limit)
+    except Exception:
+        traceback.print_exc()
+        return jsonify({"status": "error", "message": "送料比率の集計でエラーが発生しました"}), 500
+    return jsonify({"status": "success", "data": data})
+
+
+def _ship_ratio_preview(user_id, country_code, marketplace_id, limit):
+    """今の出品価格（final_price）と今の送料設定で送料比率を出し、上限を超える件数を数える。
+    対象は今 ACTIVE の行（出品中 listed と、出品前 pre に分けて数える）"""
+    conn = get_conn("a_marketplaces_master.db")
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT currency FROM marketplaces_master WHERE marketplace_id = %s LIMIT 1", (marketplace_id,))
+        region_currency = cur.fetchone()["currency"]
+    finally:
+        conn.close()
+    conn = get_conn("a_marketplaces.db")
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT currency FROM marketplaces WHERE user_id = %s AND home_flag = 1 LIMIT 1", (user_id,))
+        home_currency = cur.fetchone()["currency"]
+    finally:
+        conn.close()
+    exchange_rate = get_exchange_rate(home_currency, region_currency)
+
+    rules = get_pricing_master_rule(user_id=user_id, country_code=country_code)
+    fuel = float(rules.get("fuel_surcharge_rate") or 0) / 100
+    fixed = float(rules.get("shipping_outsource_cost") or 0) + float(rules.get("extra_cost") or 0)
+    cfg = get_shipping_config(user_id)
+    shipping_config = {
+        "volumetric_divisor": cfg["volumetric_divisor"] if cfg else 5000,
+        "padding_cm": cfg["padding_cm"] if cfg else 0,
+        "pack_ratio": cfg["pack_ratio"] if cfg else 1.0,
+    }
+    rate_rows = get_shipping_rate(user_id, marketplace_id)
+
+    conn = get_conn("listed_items")
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT status, final_price, length_cm, width_cm, height_cm, actual_weight_kg, override_weight_class
+            FROM listed_items
+            WHERE user_id = %s AND region_marketplace_id = %s AND information_status = 'ACTIVE'
+        """, (user_id, marketplace_id))
+        rows = cur.fetchall()
+    finally:
+        conn.close()
+
+    out = {"limit": limit, "listed_total": 0, "listed_over": 0, "pre_total": 0, "pre_over": 0, "unknown": 0}
+    for r in rows:
+        kind = "listed" if r["status"] == "listed" else "pre"
+        out[f"{kind}_total"] += 1
+        ship = calculate_shipping_result(
+            {"length_cm": r["length_cm"], "width_cm": r["width_cm"], "height_cm": r["height_cm"],
+             "actual_weight_kg": r["actual_weight_kg"]},
+            shipping_config, user_id, marketplace_id, rate_rows,
+            override_weight_g=r["override_weight_class"],
+        )["shipping_fee"]
+        ratio = None
+        if ship is not None:
+            ratio = calc_ship_ratio(float(ship) * (1 + fuel) + fixed, r["final_price"], exchange_rate, rules.get("gst_rate"))
+        if ratio is None:
+            out["unknown"] += 1
+        elif ratio > limit:
+            out[f"{kind}_over"] += 1
+    return out
+
 # --- ▼ SECTION 08 : 競合条件取得（UI用API） ▼ ---
 @pricing_v2_bp.route("/pricing/get_offer_filter_rules", methods=["GET"])
 def get_offer_filter_rules():
@@ -1391,6 +1476,24 @@ def update_listing_price(*, user_id: int, asin: str, country_code: str, force_qu
         print(f"[WARN] size limit check failed asin={asin}: {e}")
         size_limit_hits = []
 
+    # --- ▼ 送料比率の上限（送料の合計 ÷ 税抜の出品価格）判定 ---
+    # Pricing設定で ON にした国だけ。安くて重い商品は送料が少し上振れしただけで赤字になるため、
+    # 上限を超えたら INACTIVE（手動固定価格でも例外なし）。値段や為替が動いて下回れば次の計算で戻る。
+    # 失敗したら判定しない（値段の計算は止めない）。
+    ship_ratio = None
+    ship_ratio_over = False
+    try:
+        ship_ratio_limit = get_ship_ratio_limit(user_id, country_code)
+        if ship_ratio_limit is not None and final_price and calc_result and calc_result.get("breakdown"):
+            bd = calc_result["breakdown"]
+            if bd.get("intl_shipping") is not None:
+                ship_total_home = float(bd["intl_shipping"]) + float(bd.get("packing") or 0) + float(bd.get("outsource") or 0)
+                ship_ratio = calc_ship_ratio(ship_total_home, final_price, exchange_rate, rules.get("gst_rate"))
+                ship_ratio_over = ship_ratio is not None and ship_ratio > ship_ratio_limit
+    except Exception as e:
+        print(f"[WARN] ship ratio check failed asin={asin}: {e}")
+        ship_ratio_over = False
+
     # --- ▼ status判定 ---
     inactive_reason = ""
     raw_min_price = None
@@ -1429,6 +1532,11 @@ def update_listing_price(*, user_id: int, asin: str, country_code: str, force_qu
         #     予算を使い切って（first_try_count <= 0）もなお価格が無ければ確定NGとする ▼ ---
         still_retrying = row["status"] == "pre" and (row["first_try_count"] or 0) > 0
         inactive_reason = "PRICE_PENDING" if still_retrying else "NO_PRICE"
+
+    # --- ▼ 送料比率の上限オーバー（売れても赤字になりやすい） ▼ ---
+    elif ship_ratio_over:
+        status_value = 'INACTIVE'
+        inactive_reason = "SHIP_RATIO"
 
     # --- ▼ Pricing設定のMAX Priceオーバー（手動固定価格は無条件でそのまま出品するためスキップ） ▼ ---
     elif max_price and final_price and float(final_price) > float(max_price) and not price_override_active:
