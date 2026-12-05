@@ -126,6 +126,13 @@ override_seller, admin/admin_market, api_raw_check, shipping, pricing_v2).
   switches it ON themselves (CA on ZSSS, AU on ATLAS). カート取得状況 counts Buy Box share of LIVE listings from
   `pricing_cache.region_offers_json` (no SP-API calls); `background/buybox/buybox_loop.py` records it once a day
   (JST) into `buybox_daily_stats` so the effect of a price change can be compared before/after.
+- **カートを取れる価格（FOEP）** (`services/foep_service.py`, `adapters/foep_batch.py`, `static/js/foep_stats.js`, in
+  カート取得状況). Analysis only — never feeds pricing (2026-12-05 ユーザー決定: まず取得して分析). On a button press only,
+  a background thread fetches `getFeaturedOfferExpectedPriceBatch` for every LIVE SKU, 40 per call, 31s apart (Amazon
+  allows 1/30s; separate quota from pricing/catalog, so TTL is unaffected). Latest result per SKU goes into `foep_cache`;
+  the screen classifies it against the current `listed_items` final/min price: A ≤FOEP, B min≤FOEP<final (値下げで取れる),
+  C FOEP<min, D OFFER/ASIN_NOT_ELIGIBLE, E other. A whole-batch failure retries the same chunk 3 times, then stops.
+  Progress is in memory only (restart loses it; saved rows stay).
 - `core/` — pricing business logic: `price_calculator.py`, `pricing_strategy.py`, `fx_rate.py`.
 - `services/` — `blacklist_service.py`, `listing_submit_service.py`, `ttl_stop_service.py`.
 - `background/` — long-running daemon loops started from `app.py`:

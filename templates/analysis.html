@@ -316,6 +316,39 @@
                           <tbody></tbody>
                       </table>
                   </details>
+
+                  <!-- ▼ カートを取れる価格（FOEP）・static/js/foep_stats.js / amazon/services/foep_service.py ▼ -->
+                  <div id="foep-section" style="margin-top:34px;">
+                      <h4 style="font-size:17px; font-weight:800; margin:0 0 8px;">カートを取れる価格（FOEP）</h4>
+                      <div style="font-size:13px; color:#555; line-height:1.7; margin-bottom:10px;">
+                          出品中の SKU ごとに、Amazon が「この価格以下ならカート（おすすめ出品）になれる見込み」と返す価格を取り、
+                          今の出品価格・最低出品価格と比べて分けます。分析用で、出品価格は変えません。<br>
+                          取得はボタンを押したときだけ。40件ずつ30秒おきに Amazon に問い合わせるので、8,000件なら2時間ほどかかります
+                          （TTL・新規取り込みとは別の枠なので、その間も通常の更新は止まりません）。
+                      </div>
+                      <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:10px;">
+                          <button type="button" id="foep-start-all" class="btn-blue">カート価格を取得（全件）</button>
+                          <button type="button" id="foep-start-try" class="btn-cancel" title="先頭の40件だけ取ります。この国で値が返るかを最初に確かめる用">試しに40件だけ</button>
+                          <button type="button" id="foep-refresh" class="btn-cancel">表示を更新</button>
+                          <span id="foep-msg" style="font-size:13px;"></span>
+                      </div>
+                      <table class="table" id="foep-counts" style="width:auto;">
+                          <thead><tr><th>分類</th><th>意味</th><th>件数</th><th>割合</th></tr></thead>
+                          <tbody></tbody>
+                      </table>
+                      <div id="foep-status" style="font-size:12px; color:#777; margin:4px 0 14px;"></div>
+
+                      <h4 style="margin:12px 0 6px;">B. 値下げでカートが取れる出品（FOEP との差が小さい順）</h4>
+                      <div style="max-height:520px; overflow:auto;">
+                          <table class="table" id="foep-b-list" style="width:auto;">
+                              <thead><tr>
+                                  <th>ASIN</th><th>商品名</th><th>今の出品価格</th><th>カートを取れる価格</th>
+                                  <th>差</th><th>最低出品価格</th><th>今のカート価格</th>
+                              </tr></thead>
+                              <tbody></tbody>
+                          </table>
+                      </div>
+                  </div>
               </div>
           </section>
     </div>

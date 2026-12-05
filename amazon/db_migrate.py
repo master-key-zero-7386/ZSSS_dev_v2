@@ -572,6 +572,24 @@ BUYBOX_DAILY_STATS_COLUMNS = {
     "created_at": "TEXT",
 }
 
+# --- ▼ カートを取れる価格（FOEP）の最新値（分析タブ「カート取得状況」。中身は amazon/services/foep_service.py） ---
+#     getFeaturedOfferExpectedPriceBatch の結果を SKU ごとに最新1件だけ持つ。値段の計算には使わない（分析用）
+FOEP_CACHE_COLUMNS = {
+    "id": "SERIAL PRIMARY KEY",
+    "user_id": "INTEGER NOT NULL",
+    "marketplace_id": "TEXT NOT NULL",
+    "sku": "TEXT NOT NULL",
+    "asin": "TEXT",
+    "result_status": "TEXT",                # VALID_FOEP / NO_COMPETING_OFFER / OFFER_NOT_ELIGIBLE / OFFER_NOT_FOUND / ASIN_NOT_ELIGIBLE / ERROR
+    "foep_price": "REAL",                   # この価格以下ならカートになれる見込み（出品価格・その国の通貨）
+    "currency": "TEXT",
+    "current_featured_price": "REAL",       # 今カートを取っている出品の価格
+    "competing_featured_price": "REAL",     # 自分と競るカート候補の価格
+    "error_message": "TEXT",
+    "raw_json": "TEXT",                     # Amazon の返事そのまま（1件分。中身の確認用）
+    "fetched_at": "TEXT",                   # 取得日時（UTC）
+}
+
 # --- ▼ ttl_state（TTL進行管理） ---
 TTL_STATE_COLUMNS = {
     "user_id": "INTEGER NOT NULL",
@@ -1109,6 +1127,13 @@ def migrate_db(db_name):
         migrate_table(conn, "pricing_category_fee_settings", PRICING_CATEGORY_FEE_SETTINGS_COLUMNS)
         migrate_table(conn, "pricing_category_fee_rules", PRICING_CATEGORY_FEE_RULES_COLUMNS)
         migrate_table(conn, "buybox_daily_stats", BUYBOX_DAILY_STATS_COLUMNS)
+        migrate_table(conn, "foep_cache", FOEP_CACHE_COLUMNS)
+        cur = conn.cursor()
+        cur.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_foep_cache_unique "
+            "ON foep_cache(user_id, marketplace_id, sku)"
+        )
+        conn.commit()
         migrate_table(conn, "ttl_state", TTL_STATE_COLUMNS)
         migrate_table(conn, "ttl_cycle_log", TTL_CYCLE_LOG_COLUMNS)
     elif base.endswith("_pricing_cache.db"):
