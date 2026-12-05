@@ -36,6 +36,7 @@ from amazon.background.ttl.ttl_loop import run_ttl_loop
 from amazon.background.fx.fx_loop import run_fx_loop
 from amazon.background.holiday.holiday_loop import run_holiday_loop
 from amazon.background.buybox.buybox_loop import run_buybox_loop
+from amazon.background.settlement.settlement_loop import run_settlement_loop
 from amazon.routes.routes_override_seller import override_seller_bp
 from amazon.routes.routes_orbit import orbit_bp
 
@@ -179,6 +180,21 @@ def start_buybox_runner(app):
     t.start()
     print("[BUYBOX] runner STARTED")
 
+# settlement loop常駐起動（決済レポートを週1回自動取得）
+def start_settlement_runner(app):
+    if getattr(app, "_settlement_runner_started", False):
+        return
+
+    app._settlement_runner_started = True
+
+    t = threading.Thread(
+        target=run_settlement_loop,
+        args=(app,),
+        daemon=True
+    )
+    t.start()
+    print("[SETTLEMENT] runner STARTED")
+
 # ✅ 追加：すべてのHTMLテンプレートで「今のモード(dev/zsss/atlas)」を使えるようにする
 @app.context_processor
 def inject_zsss_mode():
@@ -204,6 +220,7 @@ if __name__ == "__main__":
     start_fx_runner(app)
     start_holiday_runner(app)
     start_buybox_runner(app)
+    start_settlement_runner(app)
 
     file_handler = RotatingFileHandler(
         'app_error.log', maxBytes=1024 * 1024, backupCount=2, encoding='utf-8'

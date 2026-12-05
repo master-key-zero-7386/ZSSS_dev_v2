@@ -394,6 +394,22 @@
         return { text, errors, ok };
     }
 
+    // 週1回の自動取得の前回結果（時刻はUTCで保存されているので日本時間で出す）
+    const autoStatusEl = document.getElementById("settlement-auto-status");
+    function renderAutoStatus(auto) {
+        if (!autoStatusEl) return;
+        if (!auto || !auto.last_run_at) {
+            autoStatusEl.textContent = "自動取得（毎週月曜5:00）：まだ実行していません";
+            autoStatusEl.style.color = "#666";
+            return;
+        }
+        const d = new Date(auto.last_run_at.replace(/Z?$/, "Z"));
+        const jst = new Date(d.getTime() + 9 * 3600 * 1000).toISOString().slice(5, 16).replace("-", "/").replace("T", " ");
+        const ok = auto.last_status === "ok";
+        autoStatusEl.textContent = `自動取得（毎週月曜5:00）：前回 ${jst} ${ok ? "成功" : "失敗"}・${auto.last_message || ""}`;
+        autoStatusEl.style.color = ok ? "#666" : "#c00";
+    }
+
     function errorDetail(errors) {
         return errors.map(e => `${e.file ? e.file + " " : ""}${e.settlement_id || ""} ${e.start_date || ""}〜${e.end_date || ""}：${e.message}`).join("\n");
     }
@@ -412,6 +428,7 @@
             fetchBtn.disabled = false;
             return;
         }
+        renderAutoStatus(json.auto);
         if (json.running) {
             fetchBtn.disabled = true;
             fetchStatusEl.textContent = json.total != null

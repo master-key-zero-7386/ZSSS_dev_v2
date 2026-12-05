@@ -101,7 +101,10 @@ override_seller, admin/admin_market, api_raw_check, shipping, pricing_v2).
   `order_item_id`, so multi-item orders need no proration. API fetch runs per `ZSSS_MODE` (`SETTLEMENT_API_COUNTRIES`:
   zsss=US/CA, atlas=AU, dev=none) — never add AU to ZSSS; AU reaches ZSSS only as ATLAS's 決済データ書き出し file.
   getReportDocument allows ~1 call/min, so documents are downloaded 61s apart in a background thread without
-  `user_id` (a 429 would otherwise block the user's other SP-API calls via guard_429). The old Transactions-CSV import
+  `user_id` (a 429 would otherwise block the user's other SP-API calls via guard_429). Besides the button,
+  `background/settlement/settlement_loop.py` runs the same fetch once a week (Monday 05:00 JST; if the PC was off,
+  on the next start), because the API only lists the last ~90 days and the button was easy to forget. Last result per
+  user is in `orbit_settlement_auto_fetch`; a failure is recorded and waits for the next week (no hourly retries). The old Transactions-CSV import
   (`orbit_settlement_lines`) is gone; don't bring it back (it double-counted 保留→入金済み rows).
 - **ORBIT 成分台帳** (`services/orbit_ingredient_service.py`, subtab「成分台帳」). Per-ASIN 成分 text (FDA
   ingredients, battery type like アルカリ電池) that the shipping agent needs in 備考. Ledger ASINs get the text

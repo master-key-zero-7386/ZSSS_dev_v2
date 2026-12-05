@@ -113,6 +113,7 @@
       <div class="orbit-actions" style="flex-wrap:wrap;">
           <button type="button" id="settlement-fetch-btn" class="btn-blue" title="この環境の口座（ZSSS＝US・CA、ATLAS＝AU）の決済レポートをSP-APIで取得します。まだ取り込んでいない精算だけを、1分に1件ずつ裏で取得します（最初は過去90日分で20分ほどかかります）。">決済レポート取得</button>
           <span id="settlement-fetch-status"></span>
+          <span id="settlement-auto-status" style="color:#666; font-size:12px;" title="押し忘れで90日（APIで取れる期間）を過ぎないように、毎週月曜 日本時間5:00 以降に1回、上のボタンと同じ取得を自動でします。その時間にPCが止まっていたら、次に起動したときに取ります。"></span>
           <div class="file-input-row" style="display:flex; align-items:center; gap:8px;">
               <input type="file" id="settlement-file-input" accept=".txt,.tsv,.csv" multiple style="display:none;" />
               <input type="text" id="settlement-file-name" class="file-input-text" placeholder="決済レポート（フラットファイルV2）を選択" readonly style="width:300px;" title="APIで取れない分（90日より前・AU）を手で取り込みます。セラーセントラル「支払い管理」→「過去の決済情報」→「フラットファイルV2」でダウンロードしたファイル、またはATLASの「決済データ書き出し」のファイル。複数まとめて選べます。同じ精算を何回取り込んでも二重になりません。" />

@@ -57,6 +57,7 @@ from amazon.services.orbit_settlement_service import (
     export_settlements_tsv,
     start_fetch as start_settlement_fetch,
     get_fetch_status as get_settlement_fetch_status,
+    get_auto_fetch_info as get_settlement_auto_fetch_info,
 )
 from amazon.adapters.orbit_sales_trend import get_sales_trend, resolve_range
 from amazon.adapters.orbit_profit_analysis import get_profit_analysis
@@ -172,7 +173,8 @@ def fetch_settlements_status():
     if not user_id:
         return jsonify({"status": "error"}), 401
 
-    return jsonify({"status": "success", **get_settlement_fetch_status(user_id)})
+    return jsonify({"status": "success", **get_settlement_fetch_status(user_id),
+                    "auto": get_settlement_auto_fetch_info(user_id)})
 
 
 # 手動アップロード：セラーセントラル「過去の決済情報」のフラットファイルV2、またはATLASの書き出しファイル（複数可）

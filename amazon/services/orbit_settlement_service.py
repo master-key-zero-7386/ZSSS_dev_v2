@@ -371,20 +371,121 @@ def _run_fetch(user_id: int, countries):
         status["finished_at"] = datetime.utcnow().isoformat()
 
 
-def start_fetch(user_id: int, zsss_mode: str) -> dict:
-    countries = SETTLEMENT_API_COUNTRIES.get((zsss_mode or "").lower())
-    if not countries:
-        return {"started": False, "message": f"この環境（{zsss_mode}）ではAPIで決済レポートを取得しません"}
+def _begin_fetch(user_id: int, countries) -> bool:
+    # ボタンと週1回の自動取得で共通。どちらかが取得中なら始めない（同じ精算を同時に入れ替えないため）
     with _fetch_lock:
         if (_fetch_status.get(user_id) or {}).get("running"):
-            return {"started": False, "message": "取得中です"}
+            return False
         _fetch_status[user_id] = {
             "running": True, "countries": list(countries), "total": None, "done": 0,
             "results": [], "message": "決済レポートの一覧を取得中", "failed": False,
             "started_at": datetime.utcnow().isoformat(), "finished_at": None,
         }
+    return True
+
+
+def start_fetch(user_id: int, zsss_mode: str) -> dict:
+    countries = SETTLEMENT_API_COUNTRIES.get((zsss_mode or "").lower())
+    if not countries:
+        return {"started": False, "message": f"この環境（{zsss_mode}）ではAPIで決済レポートを取得しません"}
+    if not _begin_fetch(user_id, countries):
+        return {"started": False, "message": "取得中です"}
     threading.Thread(target=_run_fetch, args=(user_id, countries), daemon=True).start()
     return {"started": True, "countries": list(countries)}
+
+
+# --- ▼ SECTION 04-2: 週1回の自動取得（押し忘れで90日を過ぎないように） ▼ ---
+# 毎週月曜 日本時間5:00 以降、その週まだ自動取得していなければ1回取る。PCが止まっていて月曜に取れなかった週は、
+# 次に起動したときに取る（最後の自動取得が直近の月曜5:00より前なら取る、という判定なので自然にそうなる）。
+# 失敗しても記録して次の週まで待つ（権限が無いうちに毎時エラーを出し続けないため）。
+JST_OFFSET_HOURS = 9
+AUTO_FETCH_WEEKDAY = 0   # 月曜
+AUTO_FETCH_HOUR_JST = 5
+
+
+def _latest_auto_fetch_slot_utc(now_utc: datetime) -> datetime:
+    from datetime import timedelta
+    now_jst = now_utc + timedelta(hours=JST_OFFSET_HOURS)
+    slot = now_jst.replace(hour=AUTO_FETCH_HOUR_JST, minute=0, second=0, microsecond=0)
+    slot -= timedelta(days=(now_jst.weekday() - AUTO_FETCH_WEEKDAY) % 7)
+    if slot > now_jst:
+        slot -= timedelta(days=7)
+    return slot - timedelta(hours=JST_OFFSET_HOURS)
+
+
+def get_auto_fetch_info(user_id: int) -> dict:
+    conn = get_conn("a_orbit_settlements.db")
+    cur = conn.cursor()
+    cur.execute("SELECT last_run_at, last_status, last_message FROM orbit_settlement_auto_fetch WHERE user_id = %s",
+                (user_id,))
+    row = cur.fetchone()
+    conn.close()
+    return dict(row) if row else {}
+
+
+def _save_auto_fetch_info(user_id: int, run_at: str, status: str, message: str):
+    conn = get_conn("a_orbit_settlements.db")
+    cur = conn.cursor()
+    cur.execute(
+        """
+        INSERT INTO orbit_settlement_auto_fetch (user_id, last_run_at, last_status, last_message)
+        VALUES (%s, %s, %s, %s)
+        ON CONFLICT (user_id) DO UPDATE
+            SET last_run_at = EXCLUDED.last_run_at, last_status = EXCLUDED.last_status,
+                last_message = EXCLUDED.last_message
+        """,
+        (user_id, run_at, status, message),
+    )
+    conn.commit()
+    conn.close()
+
+
+def _auto_fetch_user_ids(countries) -> list:
+    conn = get_conn("a_marketplaces.db")
+    cur = conn.cursor()
+    cur.execute(
+        """
+        SELECT DISTINCT user_id FROM marketplaces
+        WHERE country_code = ANY(%s) AND refresh_token IS NOT NULL AND refresh_token <> ''
+          AND user_id IS NOT NULL
+        ORDER BY user_id
+        """,
+        (list(countries),),
+    )
+    ids = [r["user_id"] for r in cur.fetchall()]
+    conn.close()
+    return ids
+
+
+def run_weekly_auto_fetch_if_due(zsss_mode: str) -> int:
+    # 取得が必要なユーザーだけ、この呼び出しの中で（同じスレッドで）最後まで取得する。取得した人数を返す
+    countries = SETTLEMENT_API_COUNTRIES.get((zsss_mode or "").lower())
+    if not countries:
+        return 0
+    now = datetime.utcnow()
+    slot = _latest_auto_fetch_slot_utc(now).isoformat()
+    ran = 0
+    for user_id in _auto_fetch_user_ids(countries):
+        last = get_auto_fetch_info(user_id).get("last_run_at") or ""
+        if last >= slot:
+            continue
+        if not _begin_fetch(user_id, countries):
+            continue  # ボタンで取得中。この回は飛ばして、次の判定（1時間後）でやり直す
+        _run_fetch(user_id, countries)
+        st = _fetch_status.get(user_id) or {}
+        results = st.get("results") or []
+        ok = sum(1 for r in results if r.get("status") == "ok")
+        errors = len(results) - ok
+        if st.get("failed"):
+            status, message = "error", st.get("message") or "失敗"
+        elif not results:
+            status, message = "ok", "新しい決済レポートはありません"
+        else:
+            status = "error" if errors else "ok"
+            message = f"取り込み {ok}件" + (f"・エラー {errors}件" if errors else "")
+        _save_auto_fetch_info(user_id, datetime.utcnow().isoformat(), status, message)
+        ran += 1
+    return ran
 
 
 # --- ▼ SECTION 05: 書き出し（ATLAS→ZSSS受け渡し用。縦長形式で全精算を1ファイルに） ▼ ---

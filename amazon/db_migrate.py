@@ -894,6 +894,15 @@ ORBIT_SETTLEMENT_ITEMS_COLUMNS = {
     "posted_date": "TEXT",              # YYYY-MM-DD
 }
 
+# 決済レポートの週1回の自動取得（background/settlement/settlement_loop.py）の最後の結果。ユーザーごとに1行。
+# 押し忘れで90日（APIで取れる期間）を過ぎないように、毎週月曜 日本時間5:00 以降に1回取る。
+ORBIT_SETTLEMENT_AUTO_FETCH_COLUMNS = {
+    "user_id": "INTEGER PRIMARY KEY",
+    "last_run_at": "TEXT",              # UTC ISO。この時刻が直近の月曜5:00(JST)より前なら次の取得をする
+    "last_status": "TEXT",              # ok / error
+    "last_message": "TEXT",
+}
+
 # --- ▼ SECTION : 買い手購入履歴アーカイブ（ORBIT: 決済確定＋出荷完了の注文をorbit_ordersから退避）。
 #     Amazon注文レポートの生データ（IMPORT_COLUMNS）＋N番（agent_serial_no）だけを保持する。
 #     過去の購入価格・送料・利益等ZSSS側の計算結果は持たない＝「この住所は過去に買ったことがあるか」
@@ -1184,6 +1193,7 @@ def migrate_db(db_name):
     elif base.endswith("_orbit_settlements.db"):
         migrate_table(conn, "orbit_settlements", ORBIT_SETTLEMENTS_COLUMNS)
         migrate_table(conn, "orbit_settlement_items", ORBIT_SETTLEMENT_ITEMS_COLUMNS)
+        migrate_table(conn, "orbit_settlement_auto_fetch", ORBIT_SETTLEMENT_AUTO_FETCH_COLUMNS)
     elif base.endswith("_orbit_buyer_history.db"):
         migrate_table(conn, "orbit_buyer_history", ORBIT_BUYER_HISTORY_COLUMNS)
     elif base.endswith("_orbit_credit_cards.db"):
