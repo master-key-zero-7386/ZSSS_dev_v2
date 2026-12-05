@@ -104,9 +104,11 @@ class CatalogAdapterHome:
         return raw 
 
     # --- ▼ SECTION 03: 外部公開メソッド（UI から使う） ▼ ---
-    def get_full_catalog_item(self, asin: str) -> dict:
+    def get_full_catalog_item(self, asin: str, raw: dict = None) -> dict:
         # === ① 生データ取得（API） ===
-        raw = self.fetch_catalog(asin)
+        # raw: まとめ取り（catalog_batch）で取得済みの結果。渡されたら API は呼ばない
+        if raw is None:
+            raw = self.fetch_catalog(asin)
 
         # --- ▼ エラー時は保存しない ▼ ---  
         if isinstance(raw, dict) and raw.get("errors"):

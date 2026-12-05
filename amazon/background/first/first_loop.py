@@ -12,11 +12,12 @@ import datetime
 from datetime import timezone, timedelta
 from amazon.db import get_conn
 
-from amazon.routes.routes_catalog_v2 import update_home_catalog
+from amazon.routes.routes_catalog_v2 import update_home_catalog, prefetch_catalog_batch
 from amazon.routes.routes_pricing_v2 import (update_home_pricing, update_region_pricing,
                                              prefetch_pricing_batch, PRICING_BATCH_MAX)
 from amazon.background.common.background_common import (
-    get_first_scan_settings, get_first_asin_sleep_sec, wait_for_pricing_batch_slot,
+    get_first_scan_settings, get_first_asin_sleep_sec,
+    wait_for_pricing_batch_slot, wait_for_catalog_batch_slot,
 )
 from amazon.routes.routes_pricing_v2 import update_listing_price
 
@@ -90,9 +91,9 @@ def run_first_loop(app, db_dir):
                     continue
 
                 # --- ASIN間Sleep秒数はサイクル中変わらないため、ASINごとにDB再取得せず1回だけ取得 ---
-                # ★変更: HOME価格は20件まとめ取り（間隔は wait_for_pricing_batch_slot が守る）に
+                # ★変更: HOMEのカタログ・価格は20件まとめ取り（間隔は wait_for_*_batch_slot が守る）に
                 #        なったので、価格用の1件ごとの sleep（ttl_sleep_sec_pricing）は使わない。
-                #        1件ずつ残るカタログ取得の間隔として、ASIN間 追加Sleep だけ置く。
+                #        まとめ取りで抜けた ASIN の1件取得・出品価格の計算の間隔として、ASIN間 追加Sleep だけ置く。
                 asin_sleep_sec = get_first_asin_sleep_sec()
 
                 _run_first_cycle(app, targets, asin_sleep_sec)
@@ -158,11 +159,32 @@ def _run_first_cycle(app, targets, ASIN_SLEEP_SEC):
             chunk = group[i:i + PRICING_BATCH_MAX]
 
             raws = {}
+            cat_raws = {}
             if cc_home:
-                # Amazon 上限（10秒に1回）を TTL・regioncheck と共通で守る
-                wait_for_pricing_batch_slot()
-
                 asins = list(dict.fromkeys(t["asin"].strip().upper() for t in chunk))
+
+                # --- HOME カタログ（searchCatalogItems・20件）。返事に無かった ASIN は None → 1件ずつ取り直す ---
+                wait_for_catalog_batch_slot()
+                print(f"<<< FIRST HOME CATALOG BATCH >>> "
+                      f"{(datetime.datetime.utcnow() + timedelta(hours=9)).strftime('%Y-%m-%d %H:%M:%S')} "
+                      f"user={user_id} country={cc_home} count={len(asins)}", flush=True)
+                try:
+                    cat_raws = prefetch_catalog_batch(
+                        user_id=user_id, country_code=cc_home, scope="home", asins=asins,
+                    )
+                except Exception:
+                    # まとめ取り自体が落ちた束は1件も処理せず、first_try_count も減らさずに次の周へ回す
+                    import traceback
+                    print(f"### FIRST CATALOG BATCH ERROR ### user={user_id} country={cc_home} asins={asins}", flush=True)
+                    traceback.print_exc()
+                    app.logger.error(
+                        "### FIRST CATALOG BATCH ERROR ### user=%s country=%s",
+                        user_id, cc_home, exc_info=True,
+                    )
+                    continue
+
+                # --- HOME 価格（getItemOffersBatch・20件）。Amazon 上限（10秒に1回）を TTL・regioncheck と共通で守る ---
+                wait_for_pricing_batch_slot()
                 print(f"<<< FIRST HOME PRICING BATCH >>> "
                       f"{(datetime.datetime.utcnow() + timedelta(hours=9)).strftime('%Y-%m-%d %H:%M:%S')} "
                       f"user={user_id} country={cc_home} count={len(asins)}", flush=True)
@@ -182,10 +204,11 @@ def _run_first_cycle(app, targets, ASIN_SLEEP_SEC):
                     continue
 
             for t in chunk:
-                _run_first_item(app, t, raws.get(t["asin"].strip().upper()), ASIN_SLEEP_SEC)
+                key = t["asin"].strip().upper()
+                _run_first_item(app, t, raws.get(key), cat_raws.get(key), ASIN_SLEEP_SEC)
 
 
-def _run_first_item(app, t, prefetched_raw, ASIN_SLEEP_SEC):
+def _run_first_item(app, t, prefetched_raw, prefetched_catalog_raw, ASIN_SLEEP_SEC):
     try:
         cc_home = t["cc_home"]
         cc_region = t["cc_region"]
@@ -193,7 +216,9 @@ def _run_first_item(app, t, prefetched_raw, ASIN_SLEEP_SEC):
         # --- ▼ SECTION  firstで取得・updateする項目 ▼ ---
 
 
-        update_home_catalog(user_id=t["user_id"], asin=t["asin"], country_code=cc_home)
+        # ★変更: HOMEカタログもまとめ取り済みの結果を渡す（None＝返事に無かった ASIN は従来どおり1件取得）
+        update_home_catalog(user_id=t["user_id"], asin=t["asin"], country_code=cc_home,
+                            prefetched_raw=prefetched_catalog_raw)
 
 
 

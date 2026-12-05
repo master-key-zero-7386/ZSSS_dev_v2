@@ -13,10 +13,11 @@ from datetime import timezone, timedelta
 from amazon.db import get_conn
 
 from amazon.background.common.background_common import (
-    api_request_sleep, get_regioncheck_scan_settings, wait_for_pricing_batch_slot,
+    api_request_sleep, get_regioncheck_scan_settings,
+    wait_for_pricing_batch_slot, wait_for_catalog_batch_slot,
 )
 
-from amazon.routes.routes_catalog_v2 import update_region_catalog
+from amazon.routes.routes_catalog_v2 import update_region_catalog, prefetch_catalog_batch
 from amazon.routes.routes_pricing_v2 import update_region_pricing, prefetch_pricing_batch, PRICING_BATCH_MAX
 
 
@@ -138,11 +139,30 @@ def _run_regioncheck_cycle(app, targets):
     for (user_id, cc_region), group in groups.items():
         for i in range(0, len(group), PRICING_BATCH_MAX):
             chunk = group[i:i + PRICING_BATCH_MAX]
-
-            # Amazon 上限（10秒に1回）を TTL・first_loop と共通で守る
-            wait_for_pricing_batch_slot()
-
             asins = list(dict.fromkeys(t["asin"].strip().upper() for t in chunk))
+
+            # --- REGION カタログ（searchCatalogItems・20件）。返事に無かった ASIN は None → 1件ずつ取り直す ---
+            wait_for_catalog_batch_slot()
+            print(f"<<< REGIONCHECK CATALOG BATCH >>> "
+                  f"{(datetime.datetime.utcnow() + timedelta(hours=9)).strftime('%Y-%m-%d %H:%M:%S')} "
+                  f"user={user_id} country={cc_region} count={len(asins)}", flush=True)
+            try:
+                cat_raws = prefetch_catalog_batch(
+                    user_id=user_id, country_code=cc_region, scope="region", asins=asins,
+                )
+            except Exception:
+                # まとめ取り自体が落ちた束は1件も処理せず（first_try_count も変えず）次の周へ回す
+                import traceback
+                print(f"### REGIONCHECK CATALOG BATCH ERROR ### user={user_id} country={cc_region} asins={asins}", flush=True)
+                traceback.print_exc()
+                app.logger.error(
+                    "### REGIONCHECK CATALOG BATCH ERROR ### user=%s country=%s",
+                    user_id, cc_region, exc_info=True,
+                )
+                continue
+
+            # --- REGION 価格（getItemOffersBatch・20件）。Amazon 上限（10秒に1回）を TTL・first_loop と共通で守る ---
+            wait_for_pricing_batch_slot()
             print(f"<<< REGIONCHECK PRICING BATCH >>> "
                   f"{(datetime.datetime.utcnow() + timedelta(hours=9)).strftime('%Y-%m-%d %H:%M:%S')} "
                   f"user={user_id} country={cc_region} count={len(asins)}", flush=True)
@@ -162,18 +182,21 @@ def _run_regioncheck_cycle(app, targets):
                 continue
 
             for t in chunk:
-                _run_regioncheck_item(app, t, raws.get(t["asin"].strip().upper()))
+                key = t["asin"].strip().upper()
+                _run_regioncheck_item(app, t, raws.get(key), cat_raws.get(key))
 
 
-def _run_regioncheck_item(app, t, prefetched_raw):
+def _run_regioncheck_item(app, t, prefetched_raw, prefetched_catalog_raw):
         try:
 
             cc_region = t["cc_region"]
 
+            # ★変更: REGIONカタログもまとめ取り済みの結果を渡す（None＝返事に無かった ASIN は従来どおり1件取得）
             update_region_catalog(
                 user_id=t["user_id"],
                 asin=t["asin"],
-                country_code=cc_region
+                country_code=cc_region,
+                prefetched_raw=prefetched_catalog_raw,
             )
 
             # ★変更: REGION価格はまとめ取り済みの結果を渡す（API は呼ばない）
@@ -258,6 +281,8 @@ def _run_regioncheck_item(app, t, prefetched_raw):
 
         # --- ▼ 追加: ASIN間のAPIペース制御が欠落していたため追加。
         #     update_region_catalog/pricingを間隔なしで連射していた。
-        #     ★変更: 価格は20件まとめ取り（間隔は wait_for_pricing_batch_slot）になり、1件ずつ
-        #     叩くのはカタログだけになったので、catalog 側の値を使う ▼ ---
-        api_request_sleep(kind="catalog")
+        #     ★変更: カタログ・価格とも20件まとめ取り（間隔は wait_for_*_batch_slot）になったので、
+        #     1件ずつ API を叩くのは「まとめ取りの返事に無かった ASIN のカタログ取り直し」のときだけ。
+        #     そのときだけ catalog 側の値で間隔を空ける ▼ ---
+        if prefetched_catalog_raw is None:
+            api_request_sleep(kind="catalog")

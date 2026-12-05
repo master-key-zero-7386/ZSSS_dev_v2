@@ -14,6 +14,7 @@ from amazon.db import get_conn
 from amazon.adapters.amazon_adapter import AmazonAdapter
 from amazon.adapters.catalog_adapter_home import CatalogAdapterHome
 from amazon.adapters.catalog_adapter_region import CatalogAdapterRegion
+from amazon.adapters.catalog_batch import fetch_catalog_items_batch, CATALOG_BATCH_MAX
 from amazon.adapters.catalog_normalized_adapter import NormalizedCatalogAdapter
 from amazon.adapters.listed_items_update_adapter import ListedItemsUpdate
 from amazon.guard.guard_429 import is_blocked 
@@ -23,7 +24,9 @@ from amazon.core.price_calculator import shipping_calc, get_shipping_config
 DB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "db")  
 
 # --- ▼ SECTION 01: HOME Catalog 正規更新 ▼ ---
-def update_home_catalog(*, user_id: int, asin: str, country_code: str):
+def update_home_catalog(*, user_id: int, asin: str, country_code: str, prefetched_raw: dict = None):
+    # prefetched_raw: カタログのまとめ取り（prefetch_catalog_batch）で取得済みの結果。
+    #   渡されたら API は呼ばない。None なら今まで通り1件取得（まとめ取りで抜けた ASIN もこちら）
     # === 01-1: HOME marketplace_id 確定（marketplacesマスタ基準） ===
     # ★修正: 従来はlisted_itemsをasin+user_idだけでLIMIT 1して取得していたため、
     #        複数国に出品している場合にどの行を引くか不定だった。home_marketplace_id
@@ -57,7 +60,7 @@ def update_home_catalog(*, user_id: int, asin: str, country_code: str):
         marketplace_id=home_marketplace_id,
     )
     adapter = CatalogAdapterHome(parent_adapter=base)
-    result = adapter.get_full_catalog_item(asin)    
+    result = adapter.get_full_catalog_item(asin, raw=prefetched_raw)
     raw = result.get("raw")
 
     # ★追加: 404 NOT_FOUND（HOME=仕入先に商品がもう存在しない）を検知
@@ -188,7 +191,9 @@ def update_home_catalog(*, user_id: int, asin: str, country_code: str):
     }
 
 # --- ▼ SECTION 01: REGION Catalog 正規更新 ▼ ---
-def update_region_catalog(*, user_id: int, asin: str, country_code: str):
+def update_region_catalog(*, user_id: int, asin: str, country_code: str, prefetched_raw: dict = None):
+    # prefetched_raw: カタログのまとめ取り（prefetch_catalog_batch）で取得済みの結果。
+    #   渡されたら API は呼ばない。None なら今まで通り1件取得（まとめ取りで抜けた ASIN もこちら）
     # === 01-01: REGION marketplace_id 確定 ===
     # ★修正: 従来はlisted_itemsをasin+user_idだけでLIMIT 1して取得していたため、
     #        同一ASINを複数国に出品している場合にどの国の行か特定できなかった。
@@ -223,7 +228,7 @@ def update_region_catalog(*, user_id: int, asin: str, country_code: str):
     )
     adapter = CatalogAdapterRegion(parent_adapter=base)
 
-    result = adapter.get_full_catalog_item(asin)
+    result = adapter.get_full_catalog_item(asin, raw=prefetched_raw)
 
 
     raw = result.get("raw")
@@ -334,3 +339,39 @@ def update_region_catalog(*, user_id: int, asin: str, country_code: str):
         "source": result.get("source"),
     }
 
+# --- ▼ SECTION 02: カタログのまとめ取り（バックグラウンド用・最大20件） ▼ ---
+def prefetch_catalog_batch(*, user_id: int, country_code: str, scope: str, asins) -> dict:
+    """asins（最大20件）のカタログを searchCatalogItems 1回で取り、{ASIN: raw or None} を返す。
+    raw は update_home_catalog / update_region_catalog の prefetched_raw にそのまま渡す。
+    None（返事に入っていなかった ASIN）は prefetched_raw=None のまま渡せば、今まで通り1件ずつ取り直される。
+    marketplace と country_code の扱いは update_*_catalog と同じ（HOME＝home_flag の行、REGION＝その国の行）。
+    scope: "home" / "region" """
+    conn = get_conn("a_marketplaces.db")
+    try:
+        cur = conn.cursor()
+        if scope == "home":
+            cur.execute("""
+                SELECT marketplace_id FROM marketplaces
+                WHERE user_id = %s AND home_flag = 1
+                LIMIT 1
+            """, (user_id,))
+        else:
+            cur.execute("""
+                SELECT marketplace_id FROM marketplaces
+                WHERE user_id = %s AND country_code = %s
+                LIMIT 1
+            """, (user_id, country_code))
+        row = cur.fetchone()
+    finally:
+        conn.close()
+
+    if not row:
+        raise RuntimeError(f"{scope} marketplace not found in marketplaces")
+
+    marketplace_id = row["marketplace_id"]
+    base = AmazonAdapter(
+        user_id=user_id,
+        country_code=country_code,
+        marketplace_id=marketplace_id,
+    )
+    return fetch_catalog_items_batch(base, asins, marketplace_id)

@@ -142,9 +142,14 @@ override_seller, admin/admin_market, api_raw_check, shipping, pricing_v2).
     spaced by `ttl_batch_interval_sec_pricing` (default 10s; production uses 12s). A whole-batch failure is turned
     into a temporary `BATCH_FAILED` per ASIN — never pass it through as per-ASIN `InvalidInput`/`NOT_FOUND`, which
     would TTL-stop all 20; a batch that raises is skipped whole (first_try_count untouched). Only 最新取得 still
-    calls `getItemOffers` one by one; `ttl_sleep_sec_pricing` is now unused. Catalog is still one ASIN per call
-    (planned next: `searchCatalogItems` with ≤20 identifiers, re-checking any ASIN missing from the result one by
-    one before treating it as NOT_FOUND).
+    calls `getItemOffers` one by one; `ttl_sleep_sec_pricing` is now unused.
+    **Background catalog (same three places) is fetched 20 ASINs at a time** with `searchCatalogItems`
+    (`adapters/catalog_batch.py`, `routes_catalog_v2.prefetch_catalog_batch`, `pageSize=20` — default is 10), spaced
+    by `wait_for_catalog_batch_slot()` (shared, 1s; Amazon allows 2/s). Each item is the same shape as a
+    `getCatalogItem` response and goes through `update_*_catalog(prefetched_raw=...)`. An ASIN missing from the result
+    comes back as `None` and must be re-fetched one by one (`prefetched_raw=None`) — never treat "missing" as
+    NOT_FOUND, because NOT_FOUND permanently stops the listing (HOME_NOT_FOUND / REGION_NOT_FOUND).
+    `ttl_sleep_sec_catalog` is now only the pause after such a one-by-one re-fetch.
   - `fx/fx_loop.py` — periodic currency exchange rate refresh (uses `FX_API_KEY` from `.env`).
   - `common/background_common.py` — shared helpers (e.g. discovering per-region `listed_items` DBs,
     API request pacing/sleep).

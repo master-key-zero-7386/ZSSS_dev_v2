@@ -126,7 +126,7 @@
                         <!-- ▼ API種別ごとのsleep（新規・catalogとpricingで実際のAmazon側レート制限が違うため分離） ▼ -->
                         <div style="display:flex; gap:40px; margin-top:15px;">
                             <div style="flex:1;">
-                                <label>Catalog系 Sleep（HOME/REGION共通）</label>
+                                <label>Catalog系 Sleep（まとめ取りで返ってこなかったASINを1件ずつ取り直すときだけ使用）</label>
                                 <input
                                     type="number"
                                     id="ttl_sleep_sec_catalog"

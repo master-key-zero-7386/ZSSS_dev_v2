@@ -12,12 +12,14 @@ import datetime
 from datetime import timezone, timedelta
 
 from amazon.background.ttl.ttl_days import get_account_ttl_days
-from amazon.routes.routes_catalog_v2 import (update_home_catalog, update_region_catalog,)
+from amazon.routes.routes_catalog_v2 import (update_home_catalog, update_region_catalog,
+                                             prefetch_catalog_batch)
+from amazon.adapters.catalog_batch import CATALOG_BATCH_MAX
 from amazon.routes.routes_pricing_v2 import (update_home_pricing, update_region_pricing,
                                              prefetch_pricing_batch, PRICING_BATCH_MAX)
 from amazon.background.common.background_common import (
     api_request_sleep, get_ttl_cycle_sleep_sec, wait_if_background_paused,
-    wait_for_pricing_batch_slot,
+    wait_for_pricing_batch_slot, wait_for_catalog_batch_slot,
 )
 from amazon.routes.routes_pricing_v2 import update_listing_price
 from amazon.db import get_conn
@@ -363,57 +365,14 @@ def load_catalog_ttl_targets(db_dir: str):
 
 
         # Catalog HOME ▼▼
-        checked_count = 0 
-        executed_count = 0 
+        # ★変更: 1件ずつの getCatalogItem をやめ、20件まとめ（searchCatalogItems）で取ってから
+        #        1件ずつ今までと同じ処理（dispatch_ttl_execution）に渡す（リクエスト数 1/20）
+        for _res in _run_catalog_batches(home_rows, "home"):
+            pass
 
-        for r in home_rows:
-            record = dict(r)
-
-            checked_count += 1 
-
-            user_id = record.get("user_id")  
-            country_code = record.get("country_code")  
-
-            executed_count += 1 
-
-            dispatch_ttl_execution(
-                [("home", "catalog")],
-                {
-                    "user_id": user_id,
-                    "asin": record.get("asin"),
-                    "sku": None,
-                    "home_marketplace_id": record.get("home_marketplace_id"),
-                    "region_marketplace_id": None,
-                    "was_no_catalog": record.get("was_no_catalog"),
-                },
-                country_code
-            )
-
-        # Catalog REGION ▼▼
-        checked_count = 0 
-        executed_count = 0 
-
-        for r in region_rows:
-            record = dict(r)
-
-            checked_count += 1 
-
-            user_id = record.get("user_id")  
-            country_code = record.get("country_code")  
-
-            executed_count += 1 
-
-            dispatch_ttl_execution(
-                [("region", "catalog")],
-                {
-                    "user_id": user_id,
-                    "asin": record.get("asin"),
-                    "sku": None,
-                    "home_marketplace_id": None,
-                    "region_marketplace_id": record.get("region_marketplace_id"),
-                },
-                country_code
-            )
+        # Catalog REGION ▼▼（HOME と同じく20件まとめ）
+        for _res in _run_catalog_batches(region_rows, "region"):
+            pass
 
     finally:
         pass
@@ -674,6 +633,70 @@ def _run_pricing_batches(rows, scope):
                     sleep_after=False,  # 間隔はまとめ取り単位で守る
                 )
 
+# --- ▼ SECTION 04-3: TTL カタログのまとめ取り（20件ずつ） ▼ ---
+def _run_catalog_batches(rows, scope):
+    """rows（HOME か REGION のカタログ TTL 対象）を、同じ user_id・国ごとに最大20件ずつ束ねて
+    searchCatalogItems で取り、1件ずつ dispatch_ttl_execution に渡す。1件ごとの結果（"ok"/"error"）を順に返す。
+    - まとめ取りの間隔は wait_for_catalog_batch_slot()（first_loop・regioncheck と共通）
+    - 返事に入っていなかった ASIN は prefetched_raw=None で渡し、今まで通り1件ずつ取り直す
+      （NOT_FOUND による停止はその1件取得の結果だけで決める）。そのときだけ1件ごとの sleep を入れる
+    - まとめ取り自体が例外で落ちた束は、1件も処理せず次の周に回す"""
+    groups = {}
+    for r in rows:
+        user_id = r.get("user_id")
+        country_code = r.get("country_code")
+        if not user_id or not country_code or not r.get("asin"):
+            continue
+        groups.setdefault((user_id, country_code), []).append(r)
+
+    for (user_id, country_code), group in groups.items():
+        for i in range(0, len(group), CATALOG_BATCH_MAX):
+            chunk = group[i:i + CATALOG_BATCH_MAX]
+
+            # ORBIT の手動操作中は一呼吸置く（1件ずつのときと同じ）
+            wait_if_background_paused()
+            wait_for_catalog_batch_slot()
+
+            asins = list(dict.fromkeys(r["asin"].strip().upper() for r in chunk))
+            print(f"<<< {scope.upper()} CATALOG BATCH >>> "
+                  f"{(datetime.datetime.utcnow() + timedelta(hours=9)).strftime('%Y-%m-%d %H:%M:%S')} "
+                  f"user={user_id} country={country_code} count={len(asins)}", flush=True)
+
+            try:
+                raws = prefetch_catalog_batch(
+                    user_id=user_id, country_code=country_code, scope=scope, asins=asins,
+                )
+            except Exception as e:
+                import traceback
+                from flask import current_app
+                print(f"### TTL CATALOG BATCH ERROR ### scope={scope} user={user_id} country={country_code} "
+                      f"asins={asins}: {e}", flush=True)
+                traceback.print_exc()
+                current_app.logger.error(
+                    "### TTL CATALOG BATCH ERROR ### scope=%s user=%s country=%s",
+                    scope, user_id, country_code, exc_info=True,
+                )
+                for _ in chunk:
+                    yield "error"
+                continue
+
+            for r in chunk:
+                raw = raws.get(r["asin"].strip().upper())
+                yield dispatch_ttl_execution(
+                    [(scope, "catalog")],
+                    {
+                        "user_id": user_id,
+                        "asin": r["asin"],
+                        "sku": None,
+                        "home_marketplace_id": r.get("home_marketplace_id") if scope == "home" else None,
+                        "region_marketplace_id": r.get("region_marketplace_id") if scope == "region" else None,
+                        "was_no_catalog": r.get("was_no_catalog"),
+                        "prefetched_raw": raw,
+                    },
+                    country_code,
+                    sleep_after=(raw is None),  # 1件取り直したときだけ間隔を空ける
+                )
+
 # --- ▼ SECTION 05: TTL実行受け口 ▼ ---
 def dispatch_ttl_execution(targets, record, country_code, sleep_after=True):
     # record["prefetched_raw"]: 価格のまとめ取りで取得済みの結果（あれば API は呼ばない）
@@ -702,6 +725,7 @@ def dispatch_ttl_execution(targets, record, country_code, sleep_after=True):
                     user_id=record["user_id"],
                     asin=record["asin"],
                     country_code=country_code,
+                    prefetched_raw=record.get("prefetched_raw"),
                 )
 
                 # ★追加: 直前まで NO_CATALOG だった項目だけ、寸法・重量が埋まったことを
@@ -751,6 +775,7 @@ def dispatch_ttl_execution(targets, record, country_code, sleep_after=True):
                     user_id=record["user_id"],
                     asin=record["asin"],
                     country_code=country_code,
+                    prefetched_raw=record.get("prefetched_raw"),
                 )
 
             # --- REGION / PRICING ---

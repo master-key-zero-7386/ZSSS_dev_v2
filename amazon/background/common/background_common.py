@@ -159,6 +159,23 @@ def wait_for_pricing_batch_slot():
                 time.sleep(wait)
         _last_pricing_batch_started = time.monotonic()
 
+# --- ▼ SECTION 02-1d: カタログまとめ取りの順番待ち（TTL・first_loop・regioncheck 共通） ▼ ---
+# searchCatalogItems の上限は 2回/秒（アカウント全体で1つ）。余裕を見て1秒に1回までにする。
+CATALOG_BATCH_INTERVAL_SEC = 1.0
+_catalog_batch_lock = threading.Lock()
+_last_catalog_batch_started = None
+
+def wait_for_catalog_batch_slot():
+    """前回のカタログまとめ取りの開始から CATALOG_BATCH_INTERVAL_SEC 秒経つまで待ち、
+    今回の開始時刻を記録して戻る。まとめ取りを呼ぶ直前に必ず呼ぶ。"""
+    global _last_catalog_batch_started
+    with _catalog_batch_lock:
+        if _last_catalog_batch_started is not None:
+            wait = CATALOG_BATCH_INTERVAL_SEC - (time.monotonic() - _last_catalog_batch_started)
+            if wait > 0:
+                time.sleep(wait)
+        _last_catalog_batch_started = time.monotonic()
+
 # --- ▼ SECTION 02-2: TTLサイクル間sleep（旧ttl_loop.pyハードコード） ▼ ---
 def get_ttl_cycle_sleep_sec():
     conn = get_conn("a_bg_scan_settings.db")
