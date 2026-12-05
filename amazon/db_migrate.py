@@ -74,7 +74,8 @@ BG_SCAN_SETTINGS_COLUMNS = {
 
         # --- ▼ API種別ごとのsleep秒数（新規追加。旧ttl_sleep_secから分割） ▼ ---
     "ttl_sleep_sec_catalog": "REAL",           # TTL：HOME/REGION catalog専用sleep
-    "ttl_sleep_sec_pricing": "REAL",           # TTL：HOME/REGION pricing専用sleep
+    "ttl_sleep_sec_pricing": "REAL",           # TTL：HOME/REGION pricing専用sleep（※TTLの価格はまとめ取りになったので、今は first_loop だけが使う）
+    "ttl_batch_interval_sec_pricing": "REAL",  # TTL：価格まとめ取り（20件）の最低間隔秒。Amazon上限 0.1回/秒＝10秒。未設定時10秒
     "ttl_cycle_sleep_sec": "REAL",             # TTL：ttl_loop.py サイクル間sleep（旧ハードコード）
     "first_asin_sleep_sec": "REAL",            # FIRST：ASIN間の追加sleep（旧ハードコード）
     "api_block_sec": "REAL",                   # 429検知後のブロック秒数（旧ハードコード）

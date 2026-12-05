@@ -136,7 +136,7 @@
                                 <span>秒</span>
                             </div>
                             <div style="flex:1;">
-                                <label>Pricing系 Sleep（HOME/REGION共通）</label>
+                                <label>Pricing系 Sleep（新規取り込み first_loop 用）</label>
                                 <input
                                     type="number"
                                     id="ttl_sleep_sec_pricing"
@@ -144,6 +144,24 @@
                                     style="width:120px; font-size:18px; padding:6px 4px; border:none; border-bottom:2px solid #888; background:transparent; outline:none; color:#000;"
                                 />
                                 <span>秒</span>
+                            </div>
+                        </div>
+
+                        <!-- ▼ TTL 価格まとめ取り（getItemOffersBatch・20件ずつ）の最低間隔 ▼ -->
+                        <div style="display:flex; gap:40px; margin-top:15px;">
+                            <div style="flex:1;">
+                                <label>TTL 価格まとめ取り（20件）の間隔（HOME/REGION共通）</label>
+                                <input
+                                    type="number"
+                                    id="ttl_batch_interval_sec_pricing"
+                                    step="1" min="10" placeholder="例：10"
+                                    style="width:120px; font-size:18px; padding:6px 4px; border:none; border-bottom:2px solid #888; background:transparent; outline:none; color:#000;"
+                                />
+                                <span>秒</span>
+                                <div style="font-size:12px; color:#666; margin-top:4px;">
+                                    TTL の価格更新は20件を1回で取得します。Amazon の上限は10秒に1回なので10秒以上。<br>
+                                    前回の取得開始から数えるので、20件分の計算・送信に掛かった時間は差し引かれます。
+                                </div>
                             </div>
                         </div>
 

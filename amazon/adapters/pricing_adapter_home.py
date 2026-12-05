@@ -96,8 +96,11 @@ class PricingAdapterHome:
         return raw
 
     # --- ▼ SECTION 03: 外部公開メソッド（現行契約） ▼ ---
-    def get_full_pricing_item(self, asin: str) -> dict:
-        raw = self._fetch_pricing_raw(asin)
+    def get_full_pricing_item(self, asin: str, raw: dict = None) -> dict:
+        # raw: TTL のまとめ取り（pricing_batch.fetch_item_offers_batch）で取得済みの結果。
+        #      渡されたら API は呼ばず、以降（保存・返り値）は1件ずつ取ったときと同じ
+        if raw is None:
+            raw = self._fetch_pricing_raw(asin)
 
         # --- ▼ エラー時は保存しない ▼ ---
         if isinstance(raw, dict) and raw.get("errors"):

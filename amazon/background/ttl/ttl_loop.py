@@ -13,9 +13,11 @@ from datetime import timezone, timedelta
 
 from amazon.background.ttl.ttl_days import get_account_ttl_days
 from amazon.routes.routes_catalog_v2 import (update_home_catalog, update_region_catalog,)
-from amazon.routes.routes_pricing_v2 import (update_home_pricing, update_region_pricing,)
+from amazon.routes.routes_pricing_v2 import (update_home_pricing, update_region_pricing,
+                                             prefetch_pricing_batch, PRICING_BATCH_MAX)
 from amazon.background.common.background_common import (
     api_request_sleep, get_ttl_cycle_sleep_sec, wait_if_background_paused,
+    get_ttl_batch_interval_sec_pricing,
 )
 from amazon.routes.routes_pricing_v2 import update_listing_price
 from amazon.db import get_conn
@@ -25,6 +27,10 @@ from amazon.guard.guard_429 import is_blocked
 
 # ★ 追加オプション：DBの最短TTLだけを見る
 USE_DB_MIN_TTL = True
+
+# TTL 価格まとめ取り（getItemOffersBatch）を最後に呼んだ時刻（time.monotonic）。
+# HOME / REGION・サイクルをまたいで「10秒に1回」を守るため共通で持つ（TTL スレッドは1本だけ）
+_last_pricing_batch_started = None
 
 # HOME Pricing 稼働記録（ttl_cycle_log）で残すサイクル数の上限。
 # ダッシュボードの「24h」集計が常に成立するよう、実運用のサイクル間隔でも
@@ -576,27 +582,9 @@ def load_pricing_ttl_targets(db_dir: str):
         _cyc_dispatched = 0
         _cyc_errors = 0
 
-        for r in home_rows:
-            record = dict(r)
-
-            checked_count += 1
-
-            user_id = record.get("user_id")
-            country_code = record.get("country_code")
-
-            executed_count += 1
-
-            _res = dispatch_ttl_execution(
-                [("home", "pricing")],
-                {
-                    "user_id": user_id,
-                    "asin": record.get("asin"),
-                    "sku": None,
-                    "home_marketplace_id": record.get("home_marketplace_id"),
-                    "region_marketplace_id": None,
-                },
-                country_code
-            )
+        # ★変更: 1件ずつの getItemOffers をやめ、20件まとめ（getItemOffersBatch）で取ってから
+        #        1件ずつ今までと同じ処理（dispatch_ttl_execution）に渡す（リクエスト数 1/20）
+        for _res in _run_pricing_batches(home_rows, "home"):
             _cyc_dispatched += 1
             if _res == "error":
                 _cyc_errors += 1
@@ -614,37 +602,90 @@ def load_pricing_ttl_targets(db_dir: str):
             oldest_after=_cyc_oldest_after,
         )
 
-        # Pricing REGION ▼▼
-        checked_count = 0 
-        executed_count = 0 
-
-        for r in region_rows:
-            record = dict(r)
-
-            checked_count += 1 
-
-            user_id = record.get("user_id")  
-            country_code = record.get("country_code")  
-        
-            executed_count += 1          
-
-            dispatch_ttl_execution(
-                [("region", "pricing")],
-                {
-                    "user_id": user_id,
-                    "asin": record.get("asin"),
-                    "sku": None,
-                    "home_marketplace_id": None,
-                    "region_marketplace_id": record.get("region_marketplace_id"),
-                },
-                country_code
-            )
+        # Pricing REGION ▼▼（HOME と同じく20件まとめ）
+        for _res in _run_pricing_batches(region_rows, "region"):
+            pass
 
     finally:
         pass
 
+
+# --- ▼ SECTION 04-2: TTL 価格のまとめ取り（20件ずつ） ▼ ---
+def _run_pricing_batches(rows, scope):
+    """rows（HOME か REGION の TTL 対象）を、同じ user_id・国ごとに最大20件ずつ束ねて
+    getItemOffersBatch で取り、1件ずつ dispatch_ttl_execution に渡す。1件ごとの結果（"ok"/"error"）を順に返す。
+    - まとめ取りの間隔は get_ttl_batch_interval_sec_pricing() 秒以上（前回の開始から数える）
+    - まとめ取り自体が例外で落ちた束は、1件も処理せず次の周に回す（1件ずつの API 呼び出しに戻さない）
+    - 1件ごとの 404/429 等の扱いは update_*_pricing 側（1件ずつのときと同じ）"""
+    global _last_pricing_batch_started
+
+    groups = {}
+    for r in rows:
+        user_id = r.get("user_id")
+        country_code = r.get("country_code")
+        if not user_id or not country_code or not r.get("asin"):
+            continue
+        groups.setdefault((user_id, country_code), []).append(r)
+
+    for (user_id, country_code), group in groups.items():
+        for i in range(0, len(group), PRICING_BATCH_MAX):
+            chunk = group[i:i + PRICING_BATCH_MAX]
+
+            # ORBIT の手動操作中は一呼吸置く（1件ずつのときと同じ）
+            wait_if_background_paused()
+
+            # --- Amazon 上限（10秒に1回）を守る：前回のまとめ取り開始からの経過を待つ ---
+            #     HOME と REGION、サイクルをまたいでも同じ API（getItemOffersBatch）なので、開始時刻は共通で持つ
+            interval = get_ttl_batch_interval_sec_pricing()
+            if _last_pricing_batch_started is not None:
+                wait = interval - (time.monotonic() - _last_pricing_batch_started)
+                if wait > 0:
+                    time.sleep(wait)
+            _last_pricing_batch_started = time.monotonic()
+
+            asins = [r["asin"] for r in chunk]
+            print(f"<<< {scope.upper()} PRICING BATCH >>> "
+                  f"{(datetime.datetime.utcnow() + timedelta(hours=9)).strftime('%Y-%m-%d %H:%M:%S')} "
+                  f"user={user_id} country={country_code} count={len(asins)}", flush=True)
+
+            try:
+                raws = prefetch_pricing_batch(
+                    user_id=user_id, country_code=country_code, scope=scope, asins=asins,
+                )
+            except Exception as e:
+                import traceback
+                from flask import current_app
+                print(f"### TTL PRICING BATCH ERROR ### scope={scope} user={user_id} country={country_code} "
+                      f"asins={asins}: {e}", flush=True)
+                traceback.print_exc()
+                current_app.logger.error(
+                    "### TTL PRICING BATCH ERROR ### scope=%s user=%s country=%s",
+                    scope, user_id, country_code, exc_info=True,
+                )
+                for _ in chunk:
+                    yield "error"
+                continue
+
+            for r in chunk:
+                asin = r["asin"]
+                yield dispatch_ttl_execution(
+                    [(scope, "pricing")],
+                    {
+                        "user_id": user_id,
+                        "asin": asin,
+                        "sku": None,
+                        "home_marketplace_id": r.get("home_marketplace_id") if scope == "home" else None,
+                        "region_marketplace_id": r.get("region_marketplace_id") if scope == "region" else None,
+                        "prefetched_raw": raws.get(asin.strip().upper()),
+                    },
+                    country_code,
+                    sleep_after=False,  # 間隔はまとめ取り単位で守る
+                )
+
 # --- ▼ SECTION 05: TTL実行受け口 ▼ ---
-def dispatch_ttl_execution(targets, record, country_code):
+def dispatch_ttl_execution(targets, record, country_code, sleep_after=True):
+    # record["prefetched_raw"]: 価格のまとめ取りで取得済みの結果（あれば API は呼ばない）
+    # sleep_after=False: まとめ取り側で間隔を守るので、1件ごとの sleep をしない
     # ORBIT側の手動操作（管理シートへ書出 等）が外部APIへ新規接続する間、ここで一呼吸置く。
     # 1件（1 ASIN）ごとに呼ばれるので、要求が出てから数秒以内には止まる。
     wait_if_background_paused()
@@ -696,6 +737,7 @@ def dispatch_ttl_execution(targets, record, country_code):
                     user_id=record["user_id"],
                     asin=record["asin"],
                     country_code=country_code,
+                    prefetched_raw=record.get("prefetched_raw"),
                 )
 
                 # ★追加: HOME仕入が消えた/取得不可(HOME_NO_OFFERS等)なら、次のREGION
@@ -725,6 +767,7 @@ def dispatch_ttl_execution(targets, record, country_code):
                     user_id=record["user_id"],
                     asin=record["asin"],
                     country_code=country_code,
+                    prefetched_raw=record.get("prefetched_raw"),
                 )
 
         except Exception as e:
@@ -744,7 +787,8 @@ def dispatch_ttl_execution(targets, record, country_code):
     # ★変更: catalog/pricingで実際のAmazon側レート制限が違うため、
     #        この呼び出しがどちらの種別だったかでsleep秒数を切り替える
     ttl_kind = "catalog" if any(t[1] == "catalog" for t in targets) else "pricing"
-    api_request_sleep(kind=ttl_kind)
+    if sleep_after:
+        api_request_sleep(kind=ttl_kind)
 
     return "error" if had_error else "ok"
 

@@ -19,6 +19,7 @@ from amazon.adapters.pricing_adapter_home import PricingAdapterHome
 from amazon.adapters.pricing_adapter_region import PricingAdapterRegion
 
 from amazon.adapters.pricing_normalized_adapter import NormalizedPricingAdapter
+from amazon.adapters.pricing_batch import fetch_item_offers_batch, BATCH_MAX as PRICING_BATCH_MAX
 from amazon.adapters.listed_items_update_adapter import ListedItemsUpdate
 from amazon.db import get_conn
 from amazon.adapters.pricing_rules_adapter import PricingRulesAdapter
@@ -181,7 +182,9 @@ def _mark_amazon_offer_live(*, user_id, asin, region_marketplace_id, country_cod
         conn.close()
 
 # --- ▼ SECTION 02:HOME Pricing 正規更新 ▼ ---
-def update_home_pricing(*, user_id: int, asin: str, country_code: str):
+def update_home_pricing(*, user_id: int, asin: str, country_code: str, prefetched_raw: dict = None):
+    # prefetched_raw: TTL のまとめ取り（prefetch_pricing_batch）で取得済みの getItemOffers 結果。
+    #   渡されたら API は呼ばない。それ以外の処理は1件ずつ取ったときと同じ
 
     # === 02-01: HOME marketplace_id 確定（marketplacesマスタ基準） ===
     # ★修正: 従来はlisted_itemsをasin+user_idだけでLIMIT 1して取得していたため、
@@ -217,7 +220,7 @@ def update_home_pricing(*, user_id: int, asin: str, country_code: str):
         marketplace_id=home_marketplace_id,
     )
     adapter = PricingAdapterHome(parent_adapter=base)
-    result = adapter.get_full_pricing_item(asin)
+    result = adapter.get_full_pricing_item(asin, raw=prefetched_raw)
     raw = result.get("raw")
 
     # ★追加: 確定でゴミASINと判断できるケースを検知
@@ -471,7 +474,9 @@ def _get_offer_filter_rules(user_id: int, country_code: str):
         conn.close()
 
 # --- ▼ SECTION 05:REGION Pricing 正規更新 ▼ ---
-def update_region_pricing(*, user_id: int, asin: str, country_code: str, home_price: float = 0, force_quantity: int = None):
+def update_region_pricing(*, user_id: int, asin: str, country_code: str, home_price: float = 0, force_quantity: int = None, prefetched_raw: dict = None):
+    # prefetched_raw: TTL のまとめ取り（prefetch_pricing_batch）で取得済みの getItemOffers 結果。
+    #   渡されたら API は呼ばない。それ以外の処理は1件ずつ取ったときと同じ
 
     # === 05-01: REGION marketplace_id 確定（marketplacesマスタ基準） ===
     # ★修正: 従来はlisted_itemsをasin+user_idだけでLIMIT 1して取得していたため、
@@ -506,7 +511,7 @@ def update_region_pricing(*, user_id: int, asin: str, country_code: str, home_pr
         marketplace_id=region_marketplace_id,
     )
     adapter = PricingAdapterRegion(parent_adapter=base)
-    result = adapter.get_full_pricing_item(asin)
+    result = adapter.get_full_pricing_item(asin, raw=prefetched_raw)
 
     raw = result.get("raw")
 
@@ -658,6 +663,42 @@ def update_region_pricing(*, user_id: int, asin: str, country_code: str, home_pr
         "submitted": bool(isinstance(price_result, dict) and price_result.get("submitted")),
         "final_price": price_result.get("final_price") if isinstance(price_result, dict) else None,
     }
+
+# --- ▼ SECTION 05-2: TTL 用 まとめ取り（getItemOffersBatch・最大20件） ▼ ---
+def prefetch_pricing_batch(*, user_id: int, country_code: str, scope: str, asins) -> dict:
+    """TTL の値段の定期更新用。asins（最大20件）を1リクエストで取り、{ASIN: raw} を返す。
+    raw は update_home_pricing / update_region_pricing の prefetched_raw にそのまま渡す。
+    marketplace の決め方は update_*_pricing と同じ（HOME＝home_flag の行、REGION＝その国の行）。
+    scope: "home" / "region" """
+    conn = get_conn("a_marketplaces.db")
+    try:
+        cur = conn.cursor()
+        if scope == "home":
+            cur.execute("""
+                SELECT marketplace_id FROM marketplaces
+                WHERE user_id = %s AND home_flag = 1
+                LIMIT 1
+            """, (user_id,))
+        else:
+            cur.execute("""
+                SELECT marketplace_id FROM marketplaces
+                WHERE user_id = %s AND UPPER(country_code) = UPPER(%s)
+                LIMIT 1
+            """, (user_id, country_code))
+        row = cur.fetchone()
+    finally:
+        conn.close()
+
+    if not row:
+        raise RuntimeError(f"{scope} marketplace not found in marketplaces")
+
+    marketplace_id = row["marketplace_id"]
+    base = AmazonAdapter(
+        user_id=user_id,
+        country_code=country_code,
+        marketplace_id=marketplace_id,
+    )
+    return fetch_item_offers_batch(base, asins, marketplace_id)
 
 # --- ▼ SECTION 06 : 販売条件取得（UI用API） ▼ ---
 @pricing_v2_bp.route("/pricing/get_pricing_master_rules", methods=["GET"]) 

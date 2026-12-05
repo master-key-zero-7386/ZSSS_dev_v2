@@ -25,6 +25,7 @@ document.addEventListener("DOMContentLoaded", () => {
             // ▼ API種別ごとのsleep・旧ハードコード値
             document.getElementById("ttl_sleep_sec_catalog").value = data.ttl_sleep_sec_catalog ?? 0.2;
             document.getElementById("ttl_sleep_sec_pricing").value = data.ttl_sleep_sec_pricing ?? 0.2;
+            document.getElementById("ttl_batch_interval_sec_pricing").value = data.ttl_batch_interval_sec_pricing ?? 10;
             document.getElementById("ttl_cycle_sleep_sec").value   = data.ttl_cycle_sleep_sec ?? 3;
             document.getElementById("api_block_sec").value         = data.api_block_sec ?? 8;
 
@@ -108,9 +109,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const pricingSleepVal = Number(document.getElementById("ttl_sleep_sec_pricing").value);
     const cycleSleepVal   = Number(document.getElementById("ttl_cycle_sleep_sec").value);
     const blockSecVal     = Number(document.getElementById("api_block_sec").value);
+    const batchIntervalVal = Number(document.getElementById("ttl_batch_interval_sec_pricing").value);
 
     if (catalogSleepVal < 0 || pricingSleepVal < 0 || cycleSleepVal < 0 || blockSecVal < 0) {
       alert("sleep秒数・ブロック秒数は 0 以上を入力してください");
+      return;
+    }
+    // Amazon の上限は 10秒に1回。これより短いと 429 になるので止める
+    if (!(batchIntervalVal >= 10)) {
+      alert("価格まとめ取りの間隔は 10 秒以上を入力してください（Amazon の上限が10秒に1回のため）");
       return;
     }
 
@@ -127,6 +134,7 @@ document.addEventListener("DOMContentLoaded", () => {
         ttl_limit_region_catalog: regionCatalogLimit,
         ttl_sleep_sec_catalog: catalogSleepVal,
         ttl_sleep_sec_pricing: pricingSleepVal,
+        ttl_batch_interval_sec_pricing: batchIntervalVal,
         ttl_cycle_sleep_sec: cycleSleepVal,
         api_block_sec: blockSecVal
       })

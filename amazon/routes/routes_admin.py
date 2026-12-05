@@ -459,6 +459,7 @@ def save_bg_scan_settings():
     # ▼ API種別ごとのsleep秒数・旧ハードコード値（新規追加）
     ttl_sleep_sec_catalog = data.get("ttl_sleep_sec_catalog")
     ttl_sleep_sec_pricing = data.get("ttl_sleep_sec_pricing")
+    ttl_batch_interval_sec_pricing = data.get("ttl_batch_interval_sec_pricing")  # TTL 価格まとめ取りの最低間隔
     ttl_cycle_sleep_sec   = data.get("ttl_cycle_sleep_sec")
     first_asin_sleep_sec  = data.get("first_asin_sleep_sec")
     api_block_sec         = data.get("api_block_sec")
@@ -541,6 +542,13 @@ def save_bg_scan_settings():
                 WHERE id = 1
             """, (float(ttl_sleep_sec_pricing), now))
 
+        if ttl_batch_interval_sec_pricing is not None and float(ttl_batch_interval_sec_pricing) > 0:
+            cur.execute("""
+                UPDATE bg_scan_settings
+                SET ttl_batch_interval_sec_pricing = %s, updated_at = %s
+                WHERE id = 1
+            """, (float(ttl_batch_interval_sec_pricing), now))
+
         if ttl_cycle_sleep_sec is not None:
             cur.execute("""
                 UPDATE bg_scan_settings
@@ -599,7 +607,7 @@ def get_bg_scan_settings():
             SELECT interval_min, scan_limit, ttl_sleep_sec,
                 ttl_limit_home_pricing, ttl_limit_region_pricing,
                 ttl_limit_home_catalog, ttl_limit_region_catalog,
-                ttl_sleep_sec_catalog, ttl_sleep_sec_pricing,
+                ttl_sleep_sec_catalog, ttl_sleep_sec_pricing, ttl_batch_interval_sec_pricing,
                 ttl_cycle_sleep_sec, first_asin_sleep_sec, api_block_sec,
                 regioncheck_interval_min, regioncheck_scan_limit
             FROM bg_scan_settings
@@ -623,6 +631,7 @@ def get_bg_scan_settings():
             # ★追加: 未設定時は旧ttl_sleep_secにフォールバックして画面に表示する
             "ttl_sleep_sec_catalog": row["ttl_sleep_sec_catalog"] if row["ttl_sleep_sec_catalog"] is not None else row["ttl_sleep_sec"],
             "ttl_sleep_sec_pricing": row["ttl_sleep_sec_pricing"] if row["ttl_sleep_sec_pricing"] is not None else row["ttl_sleep_sec"],
+            "ttl_batch_interval_sec_pricing": row["ttl_batch_interval_sec_pricing"] if row["ttl_batch_interval_sec_pricing"] is not None else 10.0,
             "ttl_cycle_sleep_sec": row["ttl_cycle_sleep_sec"] if row["ttl_cycle_sleep_sec"] is not None else 3.0,
             "first_asin_sleep_sec": row["first_asin_sleep_sec"] if row["first_asin_sleep_sec"] is not None else 1.0,
             "api_block_sec": row["api_block_sec"] if row["api_block_sec"] is not None else 8.0,

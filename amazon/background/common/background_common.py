@@ -119,6 +119,27 @@ def get_ttl_sleep_sec_pricing():
 
     return 0.2  # fallback
 
+# --- ▼ SECTION 02-1b: TTL 価格まとめ取り（getItemOffersBatch）の最低間隔 ▼ ---
+# Amazon の上限は 0.1回/秒（10秒に1回）。前回のまとめ取りの開始からこの秒数が経つまで次を呼ばない
+# （20件分の計算・出品価格の送信に掛かった時間も含めて数えるので、待ちは差分だけ）。
+TTL_BATCH_INTERVAL_SEC_DEFAULT = 10.0
+
+def get_ttl_batch_interval_sec_pricing():
+    try:
+        conn = get_conn("a_bg_scan_settings.db")
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT ttl_batch_interval_sec_pricing FROM bg_scan_settings WHERE id=1")
+            row = cur.fetchone()
+        finally:
+            conn.close()
+    except Exception:
+        return TTL_BATCH_INTERVAL_SEC_DEFAULT
+
+    if row and row["ttl_batch_interval_sec_pricing"] is not None and float(row["ttl_batch_interval_sec_pricing"]) > 0:
+        return float(row["ttl_batch_interval_sec_pricing"])
+    return TTL_BATCH_INTERVAL_SEC_DEFAULT
+
 # --- ▼ SECTION 02-2: TTLサイクル間sleep（旧ttl_loop.pyハードコード） ▼ ---
 def get_ttl_cycle_sleep_sec():
     conn = get_conn("a_bg_scan_settings.db")

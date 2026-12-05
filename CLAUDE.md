@@ -134,6 +134,13 @@ override_seller, admin/admin_market, api_raw_check, shipping, pricing_v2).
   - `ttl/ttl_loop.py`, `ttl/ttl_days.py` — periodic re-sync once an item's cached data expires (TTL
     thresholds and per-cycle limits are configurable via the `bg_scan_settings` DB table, columns
     defined in `db_migrate.py`).
+    **TTL pricing (HOME and REGION) is fetched 20 ASINs at a time** with `getItemOffersBatch`
+    (`adapters/pricing_batch.py`, `prefetch_pricing_batch` → `_run_pricing_batches`), then each result goes
+    through the unchanged per-ASIN path via `update_*_pricing(prefetched_raw=...)`. Amazon allows 0.1 batch/s
+    (vs 0.5/s single), so batches are spaced by `ttl_batch_interval_sec_pricing` (default 10s, counted from the
+    previous batch start, shared across HOME/REGION). A whole-batch failure is turned into a temporary
+    `BATCH_FAILED` per ASIN — never pass it through as per-ASIN `InvalidInput`/`NOT_FOUND`, which would TTL-stop all
+    20. first_loop / regioncheck / 最新取得 still call `getItemOffers` one by one (`ttl_sleep_sec_pricing` is theirs now).
   - `fx/fx_loop.py` — periodic currency exchange rate refresh (uses `FX_API_KEY` from `.env`).
   - `common/background_common.py` — shared helpers (e.g. discovering per-region `listed_items` DBs,
     API request pacing/sleep).
