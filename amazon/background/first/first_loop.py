@@ -13,8 +13,11 @@ from datetime import timezone, timedelta
 from amazon.db import get_conn
 
 from amazon.routes.routes_catalog_v2 import update_home_catalog
-from amazon.routes.routes_pricing_v2 import (update_home_pricing, update_region_pricing)
-from amazon.background.common.background_common import get_ttl_sleep_sec_pricing, get_first_scan_settings, get_first_asin_sleep_sec
+from amazon.routes.routes_pricing_v2 import (update_home_pricing, update_region_pricing,
+                                             prefetch_pricing_batch, PRICING_BATCH_MAX)
+from amazon.background.common.background_common import (
+    get_first_scan_settings, get_first_asin_sleep_sec, wait_for_pricing_batch_slot,
+)
 from amazon.routes.routes_pricing_v2 import update_listing_price
 
 
@@ -87,12 +90,12 @@ def run_first_loop(app, db_dir):
                     continue
 
                 # --- ASIN間Sleep秒数はサイクル中変わらないため、ASINごとにDB再取得せず1回だけ取得 ---
-                # ★変更: 1件でcatalog+pricing+listing価格更新をまとめて叩くため、
-                #        より厳しいpricing側の値を使う（旧get_ttl_sleep_sec）
-                api_sleep_sec = get_ttl_sleep_sec_pricing()
+                # ★変更: HOME価格は20件まとめ取り（間隔は wait_for_pricing_batch_slot が守る）に
+                #        なったので、価格用の1件ごとの sleep（ttl_sleep_sec_pricing）は使わない。
+                #        1件ずつ残るカタログ取得の間隔として、ASIN間 追加Sleep だけ置く。
                 asin_sleep_sec = get_first_asin_sleep_sec()
 
-                _run_first_cycle(app, targets, api_sleep_sec, asin_sleep_sec)
+                _run_first_cycle(app, targets, asin_sleep_sec)
 
                 # ★追加: 取得件数が上限(MAX_FIRST_PER_CYCLE)に達していた場合は
                 #        バックログが残っている可能性が高いため、フル待機せず
@@ -122,105 +125,140 @@ def run_first_loop(app, db_dir):
                 time.sleep(5)
 
 
-# --- ▼ SECTION 02: 1サイクル分のASIN処理（例外は1件ごとに隔離） ▼ ---
-def _run_first_cycle(app, targets, api_sleep_sec, ASIN_SLEEP_SEC):
+# --- ▼ SECTION 02: 1サイクル分のASIN処理（HOME価格は20件まとめ取り、例外は1件ごとに隔離） ▼ ---
+def _country_code_of(cur_mkt, marketplace_id):
+    cur_mkt.execute("""
+        SELECT country_code
+        FROM marketplaces
+        WHERE marketplace_id = %s
+        LIMIT 1
+    """, (marketplace_id,))
+    row = cur_mkt.fetchone()
+    return row["country_code"] if row else None
+
+
+def _run_first_cycle(app, targets, ASIN_SLEEP_SEC):
+    # --- ① HOME/REGION の国コードを先にまとめて引く（まとめ取りを国ごとに束ねるため） ---
+    conn_mkt = get_conn("a_marketplaces.db")
+    try:
+        cur_mkt = conn_mkt.cursor()
+        for t in targets:
+            t["cc_home"] = _country_code_of(cur_mkt, t["home_marketplace_id"])
+            t["cc_region"] = _country_code_of(cur_mkt, t["region_marketplace_id"])
+    finally:
+        conn_mkt.close()
+
+    # --- ② 同じ user_id・HOME国ごとに最大20件ずつ束ねる ---
+    groups = {}
     for t in targets:
-        try:
-            conn_mkt = get_conn("a_marketplaces.db")
-            cur_mkt = conn_mkt.cursor()
+        groups.setdefault((t["user_id"], t["cc_home"]), []).append(t)
 
-            cur_mkt.execute("""
-                SELECT country_code
-                FROM marketplaces
-                WHERE marketplace_id = %s
-                LIMIT 1
-            """, (t["home_marketplace_id"],))
+    for (user_id, cc_home), group in groups.items():
+        for i in range(0, len(group), PRICING_BATCH_MAX):
+            chunk = group[i:i + PRICING_BATCH_MAX]
 
-            row_home = cur_mkt.fetchone()
+            raws = {}
+            if cc_home:
+                # Amazon 上限（10秒に1回）を TTL・regioncheck と共通で守る
+                wait_for_pricing_batch_slot()
 
-            cur_mkt.execute("""
-                SELECT country_code
-                FROM marketplaces
-                WHERE marketplace_id = %s
-                LIMIT 1
-            """, (t["region_marketplace_id"],))
-
-            row_region = cur_mkt.fetchone()
-
-            conn_mkt.close()
-
-            cc_home = row_home["country_code"] if row_home else None
-            cc_region = row_region["country_code"] if row_region else None
-
-            # --- ▼ SECTION  firstで取得・updateする項目 ▼ ---
-
-
-            update_home_catalog(user_id=t["user_id"], asin=t["asin"], country_code=cc_home)
-
-
-
-            update_home_pricing(user_id=t["user_id"], asin=t["asin"], country_code=cc_home)
-
-
-
-            # 責務〇〇に移動の為解除中 # === ▼ firstでregion_pricingを１回は取得するためのコード ▼ ===
-            # update_region_pricing(user_id=t["user_id"], asin=t["asin"], country_code=cc_region)
-
-
-            update_listing_price(user_id=t["user_id"], asin=t["asin"], country_code=cc_region)
-            time.sleep(api_sleep_sec)
-            # --- ▲ SECTION  firstで取得・updateする項目 ▲ ---
-
-            # --- ★ SUCCESS判定：このリスティング自身のHOMEカタログ・価格が
-            #     実際に書き込まれていれば即0（pricing_cacheはASIN単位の共有キャッシュで
-            #     他ユーザー/他出品の取得結果が入っているだけの場合があり、
-            #     このリスティング自身の取得成否の判定には使えないため使用しない） ---
-            conn_success = get_conn(t["db"])
-            try:
-                cur_success = conn_success.cursor()
-                cur_success.execute("""
-                    SELECT home_title, home_price
-                    FROM listed_items
-                    WHERE user_id = %s AND asin = %s
-                """, (t["user_id"], t["asin"]))
-                row_success = cur_success.fetchone()
-
-                if row_success and (row_success["home_title"] or "").strip() and row_success["home_price"] is not None:
-                    cur_success.execute("""
-                        UPDATE listed_items
-                        SET first_try_count = 0
-                        WHERE user_id = %s AND asin = %s
-                    """, (t["user_id"], t["asin"]))
-                    conn_success.commit()
-
-                    time.sleep(ASIN_SLEEP_SEC)
+                asins = list(dict.fromkeys(t["asin"].strip().upper() for t in chunk))
+                print(f"<<< FIRST HOME PRICING BATCH >>> "
+                      f"{(datetime.datetime.utcnow() + timedelta(hours=9)).strftime('%Y-%m-%d %H:%M:%S')} "
+                      f"user={user_id} country={cc_home} count={len(asins)}", flush=True)
+                try:
+                    raws = prefetch_pricing_batch(
+                        user_id=user_id, country_code=cc_home, scope="home", asins=asins,
+                    )
+                except Exception:
+                    # まとめ取り自体が落ちた束は1件も処理せず、first_try_count も減らさずに次の周へ回す
+                    import traceback
+                    print(f"### FIRST PRICING BATCH ERROR ### user={user_id} country={cc_home} asins={asins}", flush=True)
+                    traceback.print_exc()
+                    app.logger.error(
+                        "### FIRST PRICING BATCH ERROR ### user=%s country=%s",
+                        user_id, cc_home, exc_info=True,
+                    )
                     continue
-            finally:
-                conn_success.close()
 
-            time.sleep(ASIN_SLEEP_SEC)
+            for t in chunk:
+                _run_first_item(app, t, raws.get(t["asin"].strip().upper()), ASIN_SLEEP_SEC)
 
-        # except Exception:
-        except Exception as e:
-            app.logger.error(
-                "### FIRST ERROR ### asin=%s user_id=%s",
-                t["asin"], t["user_id"], exc_info=True
-            )
-        #--------------------------
 
-        conn3 = get_conn(t["db"])
+def _run_first_item(app, t, prefetched_raw, ASIN_SLEEP_SEC):
+    try:
+        cc_home = t["cc_home"]
+        cc_region = t["cc_region"]
+
+        # --- ▼ SECTION  firstで取得・updateする項目 ▼ ---
+
+
+        update_home_catalog(user_id=t["user_id"], asin=t["asin"], country_code=cc_home)
+
+
+
+        # ★変更: HOME価格はまとめ取り済みの結果を渡す（API は呼ばない。国コードが引けない行だけ従来どおり1件取得）
+        update_home_pricing(user_id=t["user_id"], asin=t["asin"], country_code=cc_home,
+                            prefetched_raw=prefetched_raw)
+
+
+
+        # 責務〇〇に移動の為解除中 # === ▼ firstでregion_pricingを１回は取得するためのコード ▼ ===
+        # update_region_pricing(user_id=t["user_id"], asin=t["asin"], country_code=cc_region)
+
+
+        update_listing_price(user_id=t["user_id"], asin=t["asin"], country_code=cc_region)
+        # --- ▲ SECTION  firstで取得・updateする項目 ▲ ---
+
+        # --- ★ SUCCESS判定：このリスティング自身のHOMEカタログ・価格が
+        #     実際に書き込まれていれば即0（pricing_cacheはASIN単位の共有キャッシュで
+        #     他ユーザー/他出品の取得結果が入っているだけの場合があり、
+        #     このリスティング自身の取得成否の判定には使えないため使用しない） ---
+        conn_success = get_conn(t["db"])
         try:
-            cur3 = conn3.cursor()
-            cur3.execute("""
-                UPDATE listed_items
-                SET first_try_count =
-                    CASE
-                        WHEN first_try_count > 0 THEN first_try_count - 1
-                        ELSE 0
-                    END
+            cur_success = conn_success.cursor()
+            cur_success.execute("""
+                SELECT home_title, home_price
+                FROM listed_items
                 WHERE user_id = %s AND asin = %s
             """, (t["user_id"], t["asin"]))
-            conn3.commit()
-        finally:
-            conn3.close()
+            row_success = cur_success.fetchone()
 
+            if row_success and (row_success["home_title"] or "").strip() and row_success["home_price"] is not None:
+                cur_success.execute("""
+                    UPDATE listed_items
+                    SET first_try_count = 0
+                    WHERE user_id = %s AND asin = %s
+                """, (t["user_id"], t["asin"]))
+                conn_success.commit()
+
+                time.sleep(ASIN_SLEEP_SEC)
+                return
+        finally:
+            conn_success.close()
+
+        time.sleep(ASIN_SLEEP_SEC)
+
+    # except Exception:
+    except Exception as e:
+        app.logger.error(
+            "### FIRST ERROR ### asin=%s user_id=%s",
+            t["asin"], t["user_id"], exc_info=True
+        )
+    #--------------------------
+
+    conn3 = get_conn(t["db"])
+    try:
+        cur3 = conn3.cursor()
+        cur3.execute("""
+            UPDATE listed_items
+            SET first_try_count =
+                CASE
+                    WHEN first_try_count > 0 THEN first_try_count - 1
+                    ELSE 0
+                END
+            WHERE user_id = %s AND asin = %s
+        """, (t["user_id"], t["asin"]))
+        conn3.commit()
+    finally:
+        conn3.close()

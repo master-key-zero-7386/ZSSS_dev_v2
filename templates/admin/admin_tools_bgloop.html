@@ -136,7 +136,7 @@
                                 <span>秒</span>
                             </div>
                             <div style="flex:1;">
-                                <label>Pricing系 Sleep（新規取り込み first_loop 用）</label>
+                                <label>Pricing系 Sleep（現在は未使用：価格はすべて20件まとめ取り）</label>
                                 <input
                                     type="number"
                                     id="ttl_sleep_sec_pricing"
@@ -150,7 +150,7 @@
                         <!-- ▼ TTL 価格まとめ取り（getItemOffersBatch・20件ずつ）の最低間隔 ▼ -->
                         <div style="display:flex; gap:40px; margin-top:15px;">
                             <div style="flex:1;">
-                                <label>TTL 価格まとめ取り（20件）の間隔（HOME/REGION共通）</label>
+                                <label>価格まとめ取り（20件）の間隔（TTL・新規取り込み 共通）</label>
                                 <input
                                     type="number"
                                     id="ttl_batch_interval_sec_pricing"
@@ -159,7 +159,7 @@
                                 />
                                 <span>秒</span>
                                 <div style="font-size:12px; color:#666; margin-top:4px;">
-                                    TTL の価格更新は20件を1回で取得します。Amazon の上限は10秒に1回なので10秒以上。<br>
+                                    TTL・新規取り込み（first_loop / regioncheck）の価格は20件を1回で取得し、この間隔を3つで順番に使います。Amazon の上限は10秒に1回なので10秒以上。<br>
                                     前回の取得開始から数えるので、20件分の計算・送信に掛かった時間は差し引かれます。
                                 </div>
                             </div>

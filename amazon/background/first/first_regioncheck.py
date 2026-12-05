@@ -12,10 +12,12 @@ import datetime
 from datetime import timezone, timedelta
 from amazon.db import get_conn
 
-from amazon.background.common.background_common import api_request_sleep, get_regioncheck_scan_settings
+from amazon.background.common.background_common import (
+    api_request_sleep, get_regioncheck_scan_settings, wait_for_pricing_batch_slot,
+)
 
 from amazon.routes.routes_catalog_v2 import update_region_catalog
-from amazon.routes.routes_pricing_v2 import update_region_pricing
+from amazon.routes.routes_pricing_v2 import update_region_pricing, prefetch_pricing_batch, PRICING_BATCH_MAX
 
 
 # --- ▼ SECTION 01: region check loop 基本設定 ▼
@@ -108,28 +110,65 @@ def run_first_regioncheck(app, db_dir):
             time.sleep(5)
 
 
-# --- ▼ SECTION 02: 1サイクル分のASIN処理（例外は1件ごとに隔離） ▼ ---
+# --- ▼ SECTION 02: 1サイクル分のASIN処理（REGION価格は20件まとめ取り、例外は1件ごとに隔離） ▼ ---
 def _run_regioncheck_cycle(app, targets):
-    for t in targets:
-
-        try:
-
-            conn_mkt = get_conn("a_marketplaces.db")
-            cur_mkt = conn_mkt.cursor()
-
+    # --- ① REGION の国コードを先にまとめて引く（引けない行は従来どおり飛ばす） ---
+    conn_mkt = get_conn("a_marketplaces.db")
+    try:
+        cur_mkt = conn_mkt.cursor()
+        for t in targets:
             cur_mkt.execute("""
                 SELECT country_code
                 FROM marketplaces
                 WHERE marketplace_id = %s
                 LIMIT 1
             """, (t["region_marketplace_id"],))
-
             row_region = cur_mkt.fetchone()
+            t["cc_region"] = row_region["country_code"] if row_region else None
+    finally:
+        conn_mkt.close()
 
-            if not row_region:
+    # --- ② 同じ user_id・REGION国ごとに最大20件ずつ束ねる ---
+    groups = {}
+    for t in targets:
+        if not t["cc_region"]:
+            continue
+        groups.setdefault((t["user_id"], t["cc_region"]), []).append(t)
+
+    for (user_id, cc_region), group in groups.items():
+        for i in range(0, len(group), PRICING_BATCH_MAX):
+            chunk = group[i:i + PRICING_BATCH_MAX]
+
+            # Amazon 上限（10秒に1回）を TTL・first_loop と共通で守る
+            wait_for_pricing_batch_slot()
+
+            asins = list(dict.fromkeys(t["asin"].strip().upper() for t in chunk))
+            print(f"<<< REGIONCHECK PRICING BATCH >>> "
+                  f"{(datetime.datetime.utcnow() + timedelta(hours=9)).strftime('%Y-%m-%d %H:%M:%S')} "
+                  f"user={user_id} country={cc_region} count={len(asins)}", flush=True)
+            try:
+                raws = prefetch_pricing_batch(
+                    user_id=user_id, country_code=cc_region, scope="region", asins=asins,
+                )
+            except Exception:
+                # まとめ取り自体が落ちた束は1件も処理せず（first_try_count も変えず）次の周へ回す
+                import traceback
+                print(f"### REGIONCHECK PRICING BATCH ERROR ### user={user_id} country={cc_region} asins={asins}", flush=True)
+                traceback.print_exc()
+                app.logger.error(
+                    "### REGIONCHECK PRICING BATCH ERROR ### user=%s country=%s",
+                    user_id, cc_region, exc_info=True,
+                )
                 continue
 
-            cc_region = row_region["country_code"]
+            for t in chunk:
+                _run_regioncheck_item(app, t, raws.get(t["asin"].strip().upper()))
+
+
+def _run_regioncheck_item(app, t, prefetched_raw):
+        try:
+
+            cc_region = t["cc_region"]
 
             update_region_catalog(
                 user_id=t["user_id"],
@@ -137,10 +176,12 @@ def _run_regioncheck_cycle(app, targets):
                 country_code=cc_region
             )
 
+            # ★変更: REGION価格はまとめ取り済みの結果を渡す（API は呼ばない）
             update_region_pricing(
                 user_id=t["user_id"],
                 asin=t["asin"],
-                country_code=cc_region
+                country_code=cc_region,
+                prefetched_raw=prefetched_raw,
             )
 
             conn_c = get_conn("a_catalog_cache.db")
@@ -209,8 +250,6 @@ def _run_regioncheck_cycle(app, targets):
             conn_p.close()
             conn_c.close()
 
-            conn_mkt.close()
-
         except Exception as e:
             app.logger.error(
                 "### REGIONCHECK ERROR ### asin=%s user_id=%s",
@@ -219,5 +258,6 @@ def _run_regioncheck_cycle(app, targets):
 
         # --- ▼ 追加: ASIN間のAPIペース制御が欠落していたため追加。
         #     update_region_catalog/pricingを間隔なしで連射していた。
-        #     1件でcatalog/pricing両方を叩くため、より厳しいpricing側の値を使う ▼ ---
-        api_request_sleep(kind="pricing")
+        #     ★変更: 価格は20件まとめ取り（間隔は wait_for_pricing_batch_slot）になり、1件ずつ
+        #     叩くのはカタログだけになったので、catalog 側の値を使う ▼ ---
+        api_request_sleep(kind="catalog")

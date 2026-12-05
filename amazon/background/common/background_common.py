@@ -140,6 +140,25 @@ def get_ttl_batch_interval_sec_pricing():
         return float(row["ttl_batch_interval_sec_pricing"])
     return TTL_BATCH_INTERVAL_SEC_DEFAULT
 
+# --- ▼ SECTION 02-1c: 価格まとめ取りの順番待ち（TTL・first_loop・regioncheck 共通） ▼ ---
+# Amazon の getItemOffersBatch の上限（10秒に1回）はアカウント全体で1つ。3つのループは別スレッドで
+# 動くので、各自で間隔を数えると合計で上限を超えて 429 になる。開始時刻をここ1か所で持ち、
+# ロックを持ったまま待つことで、後から来たループは前のループの後ろに並ぶ。
+_pricing_batch_lock = threading.Lock()
+_last_pricing_batch_started = None
+
+def wait_for_pricing_batch_slot():
+    """前回の価格まとめ取りの開始から get_ttl_batch_interval_sec_pricing() 秒経つまで待ち、
+    今回の開始時刻を記録して戻る。まとめ取りを呼ぶ直前に必ず呼ぶ。"""
+    global _last_pricing_batch_started
+    interval = get_ttl_batch_interval_sec_pricing()
+    with _pricing_batch_lock:
+        if _last_pricing_batch_started is not None:
+            wait = interval - (time.monotonic() - _last_pricing_batch_started)
+            if wait > 0:
+                time.sleep(wait)
+        _last_pricing_batch_started = time.monotonic()
+
 # --- ▼ SECTION 02-2: TTLサイクル間sleep（旧ttl_loop.pyハードコード） ▼ ---
 def get_ttl_cycle_sleep_sec():
     conn = get_conn("a_bg_scan_settings.db")

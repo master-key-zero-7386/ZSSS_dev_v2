@@ -17,7 +17,7 @@ from amazon.routes.routes_pricing_v2 import (update_home_pricing, update_region_
                                              prefetch_pricing_batch, PRICING_BATCH_MAX)
 from amazon.background.common.background_common import (
     api_request_sleep, get_ttl_cycle_sleep_sec, wait_if_background_paused,
-    get_ttl_batch_interval_sec_pricing,
+    wait_for_pricing_batch_slot,
 )
 from amazon.routes.routes_pricing_v2 import update_listing_price
 from amazon.db import get_conn
@@ -28,9 +28,8 @@ from amazon.guard.guard_429 import is_blocked
 # ★ 追加オプション：DBの最短TTLだけを見る
 USE_DB_MIN_TTL = True
 
-# TTL 価格まとめ取り（getItemOffersBatch）を最後に呼んだ時刻（time.monotonic）。
-# HOME / REGION・サイクルをまたいで「10秒に1回」を守るため共通で持つ（TTL スレッドは1本だけ）
-_last_pricing_batch_started = None
+# 価格まとめ取りの間隔（10秒に1回）は first_loop・regioncheck と共通で
+# background_common.wait_for_pricing_batch_slot() が守る
 
 # HOME Pricing 稼働記録（ttl_cycle_log）で残すサイクル数の上限。
 # ダッシュボードの「24h」集計が常に成立するよう、実運用のサイクル間隔でも
@@ -617,8 +616,6 @@ def _run_pricing_batches(rows, scope):
     - まとめ取りの間隔は get_ttl_batch_interval_sec_pricing() 秒以上（前回の開始から数える）
     - まとめ取り自体が例外で落ちた束は、1件も処理せず次の周に回す（1件ずつの API 呼び出しに戻さない）
     - 1件ごとの 404/429 等の扱いは update_*_pricing 側（1件ずつのときと同じ）"""
-    global _last_pricing_batch_started
-
     groups = {}
     for r in rows:
         user_id = r.get("user_id")
@@ -635,13 +632,8 @@ def _run_pricing_batches(rows, scope):
             wait_if_background_paused()
 
             # --- Amazon 上限（10秒に1回）を守る：前回のまとめ取り開始からの経過を待つ ---
-            #     HOME と REGION、サイクルをまたいでも同じ API（getItemOffersBatch）なので、開始時刻は共通で持つ
-            interval = get_ttl_batch_interval_sec_pricing()
-            if _last_pricing_batch_started is not None:
-                wait = interval - (time.monotonic() - _last_pricing_batch_started)
-                if wait > 0:
-                    time.sleep(wait)
-            _last_pricing_batch_started = time.monotonic()
+            #     HOME / REGION / first_loop / regioncheck すべて同じ API なので、開始時刻は全体で1つ
+            wait_for_pricing_batch_slot()
 
             asins = [r["asin"] for r in chunk]
             print(f"<<< {scope.upper()} PRICING BATCH >>> "
