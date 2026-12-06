@@ -748,6 +748,9 @@ ORBIT_ORDERS_COLUMNS = {
     "fee_estimate_amount": "REAL",
     "fee_estimate_currency": "TEXT",
     "fee_estimate_fetched_at": "TEXT",
+    # AUの見積りを決済実績に合わせて×1.21した印（1=補正済み）。二重に掛けないため。
+    # AUは「税込み価格×手数料率」に手数料のGST10%が乗るが、getMyFeesEstimateは税抜き価格・GST無しで返す。
+    "fee_estimate_gst_adjusted": "INTEGER",
 
     # --- 発送代行会社シートへの貼り付け前チェック用の手修正（再インポートで上書きされない）。
     #     セットされていればAmazon注文レポート由来の値より優先して表示・CSV出力する。 ---
@@ -1356,6 +1359,19 @@ def add_unique_indexes():  # UNIQUE制約
         "CREATE INDEX IF NOT EXISTS idx_orbit_orders_sku "
         "ON orbit_orders(user_id, sku)"
     )
+    # 補正前に取ったAUの手数料見積りを×1.21に直す（1回だけ。印で二重補正を防ぐ）。
+    # 同じ処理が orbit_order_service.adjust_au_fee_estimates にもある（手数料CSV取込後用）。
+    cur.execute(
+        """
+        UPDATE orbit_orders
+        SET fee_estimate_amount = ROUND((fee_estimate_amount * 1.21)::numeric, 2),
+            fee_estimate_gst_adjusted = 1
+        WHERE fee_estimate_currency = 'AUD' AND fee_estimate_amount IS NOT NULL
+          AND COALESCE(fee_estimate_gst_adjusted, 0) = 0
+        """
+    )
+    if cur.rowcount:
+        print(f"[MIGRATE] AU fee estimates ×1.21: {cur.rowcount} rows")
     conn.commit()
     conn.close()
 

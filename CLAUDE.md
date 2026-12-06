@@ -106,6 +106,13 @@ override_seller, admin/admin_market, api_raw_check, shipping, pricing_v2).
   on the next start), because the API only lists the last ~90 days and the button was easy to forget. Last result per
   user is in `orbit_settlement_auto_fetch`; a failure is recorded and waits for the next week (no hourly retries). The old Transactions-CSV import
   (`orbit_settlement_lines`) is gone; don't bring it back (it double-counted 保留→入金済み rows).
+- **ORBIT 手数料見積り（AUは×1.21）** (`orbit_order_service.fetch_and_cache_fee_estimate`). Before a settlement arrives,
+  発注管理's 利益率 uses item_price − getMyFeesEstimate. For AU (currency AUD) the API answers on the tax-exclusive price
+  without GST on the fee, but Amazon charges commission on the GST-inclusive price plus 10% GST on the fee — the same rule
+  `price_calculator` already uses (`r × (1+g)`). So AUD estimates are stored ×1.21 (`AU_FEE_ESTIMATE_MULTIPLIER`, checked
+  against 131 settled orders: 122 within 1%; NZ buyers, 15% GST, come out ~4% low) with `fee_estimate_gst_adjusted = 1`
+  so they're never multiplied twice. Old unflagged rows are fixed by db_migrate and after 手数料CSV import
+  (`adjust_au_fee_estimates`). CA estimates already match settlements exactly — don't adjust them.
 - **ORBIT 成分台帳** (`services/orbit_ingredient_service.py`, subtab「成分台帳」). Per-ASIN 成分 text (FDA
   ingredients, battery type like アルカリ電池) that the shipping agent needs in 備考. Ledger ASINs get the text
   auto-appended to 備考1 (`remarks`) on order import and on ledger edit/delete/sheet import, only for orders with

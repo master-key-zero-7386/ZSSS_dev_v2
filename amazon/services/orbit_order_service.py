@@ -1328,6 +1328,32 @@ def fetch_and_cache_catalog_for_asin(user_id: int, asin: str) -> dict:
 # 注文が入った時点で最初に取り込む基本形式の注文レポートにはitem-price(販売価格)が無いため、
 # 無ければ先にSP-APIのOrders API(getOrderItems)で該当注文明細の販売価格を取得してキャッシュしてから、
 # Amazonの想定手数料(参照手数料等)を取得する。item_price + shipping_price − 手数料見積り を概算入金額とする。
+# AU（通貨AUD。NZの購入者もAU経由なのでAUD）の補正倍率。決済実績131件中125件がちょうどこの倍率
+# （税込み価格で手数料×1.1、手数料のGST×1.1）。NZの購入者（GST15%）は実際は×1.265なので約4%少なめに出る。
+AU_FEE_ESTIMATE_MULTIPLIER = 1.21
+
+
+def adjust_au_fee_estimates(user_id: int = None) -> int:
+    # 未補正のAUの見積りを×1.21にする（手数料CSV取込で古いATLASの未補正値が入った時用。db_migrateにも同じ処理）
+    conn = get_conn("a_orbit_orders.db")
+    cur = conn.cursor()
+    cur.execute(
+        """
+        UPDATE orbit_orders
+        SET fee_estimate_amount = ROUND((fee_estimate_amount * %s)::numeric, 2),
+            fee_estimate_gst_adjusted = 1
+        WHERE fee_estimate_currency = 'AUD' AND fee_estimate_amount IS NOT NULL
+          AND COALESCE(fee_estimate_gst_adjusted, 0) = 0
+          AND (%s IS NULL OR user_id = %s)
+        """,
+        (AU_FEE_ESTIMATE_MULTIPLIER, user_id, user_id),
+    )
+    count = cur.rowcount
+    conn.commit()
+    conn.close()
+    return count
+
+
 def fetch_and_cache_fee_estimate(user_id: int, order_item_id: str) -> dict:
     if not order_item_id:
         raise ValueError("order_item_idが必要です")
@@ -1447,16 +1473,23 @@ def fetch_and_cache_fee_estimate(user_id: int, order_item_id: str) -> dict:
     if fee_amount is None:
         raise RuntimeError("手数料見積りの結果を取得できませんでした")
 
+    # AUは見積りが決済実績より約2割少ない（税抜き価格・手数料のGST無しで返るため）ので×1.21で合わせる
+    adjusted = None
+    if fee_currency == "AUD":
+        fee_amount = round(float(fee_amount) * AU_FEE_ESTIMATE_MULTIPLIER, 2)
+        adjusted = 1
+
     now = datetime.utcnow().isoformat()
     conn = get_conn("a_orbit_orders.db")
     cur = conn.cursor()
     cur.execute(
         """
         UPDATE orbit_orders
-        SET fee_estimate_amount = %s, fee_estimate_currency = %s, fee_estimate_fetched_at = %s
+        SET fee_estimate_amount = %s, fee_estimate_currency = %s, fee_estimate_fetched_at = %s,
+            fee_estimate_gst_adjusted = %s
         WHERE user_id = %s AND order_item_id = %s
         """,
-        (fee_amount, fee_currency, now, user_id, order_item_id),
+        (fee_amount, fee_currency, now, adjusted, user_id, order_item_id),
     )
     conn.commit()
     conn.close()
@@ -2305,6 +2338,7 @@ def list_security_notes(user_id: int) -> list:
 FEE_DATA_COLUMNS = [
     "order_item_id", "item_price", "shipping_price", "order_currency",
     "fee_estimate_amount", "fee_estimate_currency", "fee_estimate_fetched_at",
+    "fee_estimate_gst_adjusted",  # 無い古いCSVは未補正として取り込み、取込後にAU分を×1.21する
 ]
 
 
@@ -2344,6 +2378,8 @@ def parse_fee_data_csv(text: str) -> list:
         for c in ("order_currency", "fee_estimate_currency", "fee_estimate_fetched_at"):
             value = raw.get(c)
             row[c] = value.strip() if value else None
+        adjusted = (raw.get("fee_estimate_gst_adjusted") or "").strip()
+        row["fee_estimate_gst_adjusted"] = 1 if adjusted in ("1", "1.0") else None
         rows.append(row)
     return rows
 
@@ -2363,13 +2399,13 @@ def import_fee_data(user_id: int, rows: list) -> dict:
             UPDATE orbit_orders
             SET item_price = %s, shipping_price = %s, order_currency = %s,
                 fee_estimate_amount = %s, fee_estimate_currency = %s, fee_estimate_fetched_at = %s,
-                updated_at = %s
+                fee_estimate_gst_adjusted = %s, updated_at = %s
             WHERE user_id = %s AND order_item_id = %s
             """,
             (
                 row.get("item_price"), row.get("shipping_price"), row.get("order_currency"),
                 row.get("fee_estimate_amount"), row.get("fee_estimate_currency"), row.get("fee_estimate_fetched_at"),
-                now, user_id, row["order_item_id"],
+                row.get("fee_estimate_gst_adjusted"), now, user_id, row["order_item_id"],
             ),
         )
         if cur.rowcount:
@@ -2378,6 +2414,8 @@ def import_fee_data(user_id: int, rows: list) -> dict:
             result["unmatched_ids"].append(row["order_item_id"])
 
     conn.commit()
+    # 補正前のATLASから来たAUの見積り（印なし）はここで×1.21にそろえる
+    adjust_au_fee_estimates(user_id)
 
     cur.execute(
         """
