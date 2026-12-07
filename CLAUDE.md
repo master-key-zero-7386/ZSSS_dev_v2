@@ -136,6 +136,13 @@ override_seller, admin/admin_market, api_raw_check, shipping, pricing_v2).
   switches it ON themselves (CA on ZSSS, AU on ATLAS). カート取得状況 counts Buy Box share of LIVE listings from
   `pricing_cache.region_offers_json` (no SP-API calls); `background/buybox/buybox_loop.py` records it once a day
   (JST) into `buybox_daily_stats` so the effect of a price change can be compared before/after.
+  The table has its own Pricing subtab (【基本設定】【カテゴリー別手数料率】【Price Check】). Its 決済の実績 uses only the
+  last 90 days of settlements (`CATEGORY_FEE_RECENT_DAYS`; older-only types show the all-time value marked 古い) because
+  Amazon changes rates; the 分析 tab's 手数料率 stays all-time. 実績の候補 = actual ÷ 1.21 for AU (`suggest_fee_rate`; settlements
+  show commission on the GST-inclusive price plus GST on the fee, same ×1.21 as the AU fee estimate), as-is elsewhere. Rows whose rate is ≥ `gap_threshold`
+  (per country, default 0.5, display only) below the candidate are red, above are gray. 「決済の実績から追加」 offers only
+  types not already in the table and appends them unsaved — it must never overwrite existing rows (the user tunes rates by
+  hand, e.g. 8 → 8.5 on purpose).
 - **カートを取れる価格（FOEP）** (`services/foep_service.py`, `adapters/foep_batch.py`, `static/js/foep_stats.js`, in
   カート取得状況). Analysis only — never feeds pricing (2026-12-05 ユーザー決定: まず取得して分析). On a button press only,
   a background thread fetches `getFeaturedOfferExpectedPriceBatch` for every LIVE SKU, 40 per call, 31s apart (Amazon

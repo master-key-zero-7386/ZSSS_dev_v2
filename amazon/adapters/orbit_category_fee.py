@@ -104,17 +104,34 @@ def _stats(rates):
     }
 
 
-def get_category_fee_rates(user_id: int) -> dict:
+def _load_items_with_types(user_id: int):
     items = _load_order_items(user_id)
     asin_map = _load_listed_items_asin_map(user_id)
     for it in items.values():
         it["asin"] = _resolve_asin(it["sku"], asin_map)
     types = _load_product_types({it["asin"] for it in items.values() if it["asin"]})
+    return items, types
 
+
+def get_category_fee_rates(user_id: int) -> dict:
+    items, types = _load_items_with_types(user_id)
+    return _aggregate(items, types)
+
+
+def get_category_fee_rates_recent_and_all(user_id: int, since: str) -> tuple:
+    """(since 以降の決済だけの集計, 全期間の集計)。Pricing「カテゴリー別手数料率」用。
+    since は 'YYYY-MM-DD'（決済の posted_date と比べる）。読み込みは1回だけ"""
+    items, types = _load_items_with_types(user_id)
+    return _aggregate(items, types, since=since), _aggregate(items, types)
+
+
+def _aggregate(items: dict, types: dict, since: str = None) -> dict:
     groups = {}   # (国, 商品タイプ) -> 集計
     markets = {}  # 国 -> 国全体の集計
     for it in items.values():
         if it["base"] <= 0:
+            continue
+        if since and (not it["posted_date"] or it["posted_date"] < since):
             continue
         market, mp_id = CURRENCY_MARKET.get(it["currency"], (it["currency"] or "?", None))
         t = types.get(it["asin"]) or {}

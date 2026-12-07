@@ -537,6 +537,7 @@ PRICING_CATEGORY_FEE_SETTINGS_COLUMNS = {
     "user_id": "INTEGER NOT NULL",
     "country_code": "TEXT NOT NULL",
     "enabled": "INTEGER DEFAULT 0",         # 1=ON（表の商品タイプだけ置き換える）
+    "gap_threshold": "REAL DEFAULT 0.5",    # 画面で「設定と実績の候補のズレ」に印を付ける幅（ポイント）。表示だけ、値段には使わない
     "updated_at": "TEXT",
 }
 

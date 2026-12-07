@@ -31,7 +31,8 @@
     <h2>Pricing 価格条件設定</h2>
 
     <div class="st-subtabs">
-        <button class="st-subtab-btn active" data-target="pricing-pane-settings">設定</button>
+        <button class="st-subtab-btn active" data-target="pricing-pane-settings">基本設定</button>
+        <button class="st-subtab-btn" data-target="pricing-pane-category-fee">カテゴリー別手数料率</button>
         <button class="st-subtab-btn" data-target="pricing-pane-check">Price Check</button>
     </div>
 
@@ -435,16 +436,22 @@
         </div>
         </section>
 
-        <hr>
+        <!-- カート取得状況は「分析」タブ（templates/analysis.html）へ移動 -->
+        <p style="font-size:13px; color:#555; margin:20px 0 40px;">カート取得状況は上部の「分析」タブ →「カート取得状況」に移動しました（国は上部のプルダウンで選びます）。</p>
 
+    </div>
+
+    <div id="pricing-pane-category-fee" class="st-subtab-pane">
         <!-- カテゴリ別手数料率（static/js/pricing_category_fee.js） -->
         <section class="pricing-section" id="category-fee-section" style="margin-bottom:40px;">
-            <h3 style="font-size:20px; font-weight:800; margin:30px 0 15px 0;">カテゴリ別手数料率</h3>
+            <h3 style="font-size:20px; font-weight:800; margin:30px 0 15px 0;">カテゴリー別手数料率</h3>
             <div style="margin-left:25px; padding-left:20px;">
                 <div style="font-size:13px; color:#555; line-height:1.7; margin-bottom:12px;">
-                    ON にすると、下の表の商品タイプの出品だけ、上の Amazon Fee と Min Profit Margin の代わりにこの表の数字で値段を計算します。表に無い商品は今の設定のままです。
-                    手数料率は Amazon の手数料表の%をそのまま入れてください（上の Amazon Fee と同じく、式の中で ×(1＋GST/VAT) されます）。
-                    「決済の実績」は実際に取られた手数料率（分析タブ「手数料率」と同じ。表の数字を変えても変わりません）。値段は ON/OFF を保存したあと、次の TTL の巡回で順番に変わります。この国の設定はこの表だけで保存されます（上の Save とは別）。
+                    ON にすると、下の表の商品タイプの出品だけ、「基本設定」の Amazon Fee と Min Profit Margin の代わりにこの表の数字で値段を計算します。表に無い商品は基本設定のままです。
+                    手数料率は Amazon の手数料表の%をそのまま入れてください（基本設定の Amazon Fee と同じく、式の中で ×(1＋GST/VAT) されます）。
+                    「決済の実績」は実際に取られた手数料率で、直近 <span id="category-fee-recent-days">90</span> 日の決済から集計します（その期間に無いものは全期間の値で「古い」と出ます）。
+                    「実績の候補」は実績を表に入れる率に直したもの（AU は ÷1.21）。設定と候補がズレている行に印が付きます（赤＝設定が実績より低い・赤字の危険、灰＝設定が実績より高い・安全側）。
+                    値段は ON/OFF を保存したあと、次の TTL の巡回で順番に変わります。この国の設定はこの表だけで保存されます（基本設定の Save とは別）。
                 </div>
                 <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:10px;">
                     <label style="font-weight:700; display:flex; align-items:center; gap:6px;">
@@ -455,21 +462,49 @@
                     <button type="button" id="category-fee-simulate" class="btn-blue">試算</button>
                     <span id="category-fee-msg" style="font-size:13px;"></span>
                 </div>
+                <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:10px; font-size:13px;">
+                    <label style="display:flex; align-items:center; gap:6px;">
+                        印を付けるズレ：<input type="number" id="category-fee-gap" class="input" step="0.1" min="0" value="0.5" style="width:70px;"> ポイント以上
+                    </label>
+                    <span id="category-fee-gap-summary"></span>
+                </div>
                 <table class="table" id="category-fee-rules" style="width:auto;">
                     <thead><tr>
                         <th>商品タイプ</th><th>手数料率（％）</th><th>最低利益率（％）</th><th title="取り込んだ決済レポートで、この商品タイプに実際にかかった販売手数料率（真ん中の値・件数・幅）。表の数字を変えても変わりません">決済の実績</th>
+                        <th title="実績を表に入れる率に直したもの（AU は ÷1.21）。設定とズレていると印が付きます">実績の候補</th>
                         <th>LIVE の出品</th><th>うち最低価格で出品中</th><th>最低価格の変化</th><th></th>
                     </tr></thead>
                     <tbody></tbody>
                 </table>
                 <button type="button" id="category-fee-add" class="btn-blue" style="margin-top:8px;">行を追加</button>
+                <button type="button" id="category-fee-from-actuals" class="btn-blue" style="margin-top:8px;">決済の実績から追加</button>
+                <div id="category-fee-cand" style="display:none; margin-top:10px; padding:10px 12px; border:1px solid #ddd; border-radius:6px; background:#fafafa;">
+                    <div style="font-size:13px; color:#555; line-height:1.7; margin-bottom:8px;">
+                        決済の実績がある商品タイプのうち、まだ表に無いものです（件数の多い順）。チェックして「表に追加」を押すと下の表に行が増えます（まだ保存されません。数字は追加したあとに書き換えられます）。
+                        <span id="category-fee-cand-note"></span>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:8px;">
+                        <label style="display:flex; align-items:center; gap:6px;">
+                            <input type="checkbox" id="category-fee-cand-diff-only" checked> 候補が基本設定の Amazon Fee と「印を付けるズレ」以上違うものだけ表示
+                        </label>
+                        <label style="display:flex; align-items:center; gap:6px;">
+                            <input type="checkbox" id="category-fee-cand-all"> 表示中をすべてチェック
+                        </label>
+                        <button type="button" id="category-fee-cand-apply" class="btn-blue">表に追加</button>
+                        <button type="button" id="category-fee-cand-close" class="btn-blue">閉じる</button>
+                    </div>
+                    <div style="max-height:360px; overflow:auto;">
+                        <table class="table" id="category-fee-cand-table" style="width:auto;">
+                            <thead><tr>
+                                <th></th><th>商品タイプ</th><th>件数</th><th title="実際に取られた手数料率（税込の手数料 ÷ 税抜の販売額）。真ん中の値と幅">決済の実績</th><th title="表に入れる手数料率。AU は実績 ÷ 1.21（式の中で ×1.1×1.1 されるため）">手数料率の候補</th>
+                            </tr></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
                 <div id="category-fee-sim-summary" style="font-size:13px; margin-top:8px;"></div>
             </div>
         </section>
-
-        <!-- カート取得状況は「分析」タブ（templates/analysis.html）へ移動 -->
-        <p style="font-size:13px; color:#555; margin:20px 0 40px;">カート取得状況は上部の「分析」タブ →「カート取得状況」に移動しました（国は上部のプルダウンで選びます）。</p>
-
     </div>
 
     <div id="pricing-pane-check" class="st-subtab-pane">

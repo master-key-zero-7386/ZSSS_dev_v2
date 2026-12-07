@@ -26,8 +26,8 @@ from amazon.adapters.pricing_rules_adapter import PricingRulesAdapter
 from amazon.core.price_calculator import (calculate_listing_price, calculate_shipping_result, get_shipping_rate, get_shipping_config, get_pricing_master_rule)
 from amazon.core.pricing_strategy import decide_listing_price
 from amazon.shipping_calc import get_ems_limits, find_size_limit_hits, get_ship_ratio_limit, calc_ship_ratio
-from amazon.core.category_fee import apply_category_fee, get_category_fee_settings, save_category_fee_settings, simulate_category_fee
-from amazon.adapters.orbit_category_fee import get_category_fee_rates
+from amazon.core.category_fee import apply_category_fee, get_category_fee_settings, save_category_fee_settings, simulate_category_fee, suggest_fee_rate
+from amazon.adapters.orbit_category_fee import get_category_fee_rates_recent_and_all
 from amazon.services.buybox_stats_service import get_buybox_overview
 from amazon.services.foep_service import get_foep_overview, start_foep_fetch
 from amazon.core.fx_rate import get_exchange_rate
@@ -816,21 +816,49 @@ def get_category_fee():
     if not user_id or not country_code or country_code == "ALL":
         return jsonify({"status": "error", "message": "国を選んでください"}), 400
     data = get_category_fee_settings(int(user_id), country_code, seed=True)
-    data["actuals"] = _category_fee_actuals(int(user_id), country_code)
+    _add_category_fee_extras(data, int(user_id), country_code)
     return jsonify({"status": "success", "data": data})
 
 
-# 決済の実績（商品タイプごとの実際の手数料率）。表の数字を書き換えても元の値がわかるように横に出す
+# 決済の実績（商品タイプごとの実際の手数料率）。表の数字を書き換えても元の値がわかるように横に出す。
+# Amazon の手数料率は変わるので、直近 CATEGORY_FEE_RECENT_DAYS 日の決済だけで集計する。
+# その期間に決済が無い商品タイプは全期間の値で、stale=True（画面で「古い」と出す）。
+# suggested_fee_rate は表に入れる率の候補（AU は ÷1.21。category_fee.suggest_fee_rate）。
+# 分析タブ「手数料率」は全期間のまま（get_category_fee_rates）
+CATEGORY_FEE_RECENT_DAYS = 90
+
+
 def _category_fee_actuals(user_id, country_code):
+    since = (datetime.utcnow() - timedelta(days=CATEGORY_FEE_RECENT_DAYS)).strftime("%Y-%m-%d")
     try:
-        rows = get_category_fee_rates(user_id)["rows"]
+        recent, all_time = get_category_fee_rates_recent_and_all(user_id, since)
     except Exception as e:
         print(f"[pricing/category_fee] actuals skipped: {e}")
         return {}
-    return {
-        r["product_type"]: {"median": r["median"], "min": r["min"], "max": r["max"], "count": r["count"]}
-        for r in rows if r["market"] == country_code
-    }
+    out = {}
+    for stale, res in ((True, all_time), (False, recent)):  # 直近の値で上書き
+        for r in res["rows"]:
+            if r["market"] != country_code:
+                continue
+            out[r["product_type"]] = {
+                "median": r["median"], "min": r["min"], "max": r["max"], "count": r["count"],
+                "last_date": r["last_date"], "stale": stale,
+                "suggested_fee_rate": suggest_fee_rate(country_code, r["median"]),
+            }
+    return out
+
+
+# 画面用の付け足し：決済の実績と、今の基本設定（Amazon Fee・Min Profit Margin）
+def _add_category_fee_extras(data, user_id, country_code):
+    data["actuals"] = _category_fee_actuals(user_id, country_code)
+    try:
+        base_rules = get_pricing_master_rule(user_id=user_id, country_code=country_code) or {}
+    except Exception as e:
+        print(f"[pricing/category_fee] base rules skipped: {e}")
+        base_rules = {}
+    data["base_fee_rate"] = base_rules.get("amazon_fee_rate")
+    data["base_min_profit_rate"] = base_rules.get("min_profit_rate")
+    data["recent_days"] = CATEGORY_FEE_RECENT_DAYS
 
 
 @pricing_v2_bp.route("/pricing/category_fee", methods=["POST"])
@@ -840,8 +868,9 @@ def update_category_fee():
     country_code = (body.get("country_code") or "").upper()
     if not user_id or not country_code or country_code == "ALL":
         return jsonify({"status": "error", "message": "国を選んでください"}), 400
-    data = save_category_fee_settings(int(user_id), country_code, bool(body.get("enabled")), body.get("rows") or [])
-    data["actuals"] = _category_fee_actuals(int(user_id), country_code)
+    data = save_category_fee_settings(int(user_id), country_code, bool(body.get("enabled")), body.get("rows") or [],
+                                      gap_threshold=body.get("gap_threshold"))
+    _add_category_fee_extras(data, int(user_id), country_code)
     return jsonify({"status": "success", "data": data})
 
 

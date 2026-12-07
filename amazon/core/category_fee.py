@@ -23,6 +23,19 @@ DEFAULT_PRODUCT_TYPES = [
 DEFAULT_FEE_RATES = {"AU": 12.0, "CA": 15.0, "US": 15.0}
 DEFAULT_MIN_PROFIT_RATE = 0.0
 
+# 決済の実績（手数料 ÷ 税抜の販売額）を「表に入れる手数料率」に直す割り数。
+# AU は手数料が税込の値段にかかり、さらに手数料に GST 10% が付くので 実績 ≒ 設定 × 1.1 × 1.1。
+# price_calculator も 設定の率 × (1+GST) で計算しているので、表には ÷1.21 した値を入れる。CA はそのまま
+ACTUAL_TO_SETTING_DIVISOR = {"AU": 1.21}
+DEFAULT_GAP_THRESHOLD = 0.5  # 画面の印（設定と候補のズレ）の幅の初期値。値段には使わない
+
+
+def suggest_fee_rate(country_code: str, actual_median):
+    """決済の実績（中央値%）から、表に入れる手数料率の候補（小数1桁）を出す。"""
+    if actual_median is None:
+        return None
+    return round(float(actual_median) / ACTUAL_TO_SETTING_DIVISOR.get((country_code or "").upper(), 1.0), 1)
+
 
 # --- ▼ SECTION 01: 設定の読み書き ▼ ---
 def _seed_defaults(cur, user_id: int, country_code: str):
@@ -45,13 +58,14 @@ def _seed_defaults(cur, user_id: int, country_code: str):
 
 
 def get_category_fee_settings(user_id: int, country_code: str, *, seed: bool = False) -> dict:
-    """{enabled: bool, rows: [{product_type, fee_rate, min_profit_rate}]}。seed=True なら初回に既定を入れる"""
+    """{enabled: bool, gap_threshold: float, rows: [{product_type, fee_rate, min_profit_rate}]}。
+    seed=True なら初回に既定を入れる"""
     country_code = (country_code or "").upper()
     conn = get_conn("a_pricing_settings.db")
     try:
         cur = conn.cursor()
         cur.execute(
-            "SELECT enabled FROM pricing_category_fee_settings WHERE user_id = %s AND country_code = %s",
+            "SELECT enabled, gap_threshold FROM pricing_category_fee_settings WHERE user_id = %s AND country_code = %s",
             (user_id, country_code),
         )
         row = cur.fetchone()
@@ -66,7 +80,8 @@ def get_category_fee_settings(user_id: int, country_code: str, *, seed: bool = F
         rows = [dict(r) for r in cur.fetchall()]
     finally:
         conn.close()
-    return {"enabled": bool(row and row["enabled"]), "rows": rows}
+    gap = row["gap_threshold"] if row and row["gap_threshold"] is not None else DEFAULT_GAP_THRESHOLD
+    return {"enabled": bool(row and row["enabled"]), "gap_threshold": float(gap), "rows": rows}
 
 
 def _num(v):
@@ -76,10 +91,14 @@ def _num(v):
         return None
 
 
-def save_category_fee_settings(user_id: int, country_code: str, enabled: bool, rows: list) -> dict:
-    """表を丸ごと入れ替える（画面に無い商品タイプは消える）"""
+def save_category_fee_settings(user_id: int, country_code: str, enabled: bool, rows: list,
+                               gap_threshold=None) -> dict:
+    """表を丸ごと入れ替える（画面に無い商品タイプは消える）。gap_threshold は印の幅（表示だけ）"""
     country_code = (country_code or "").upper()
     now = datetime.utcnow().isoformat()
+    gap = _num(gap_threshold)
+    if gap is None or gap < 0:
+        gap = DEFAULT_GAP_THRESHOLD
     clean = {}
     for r in rows or []:
         pt = (r.get("product_type") or "").strip().upper()
@@ -90,10 +109,11 @@ def save_category_fee_settings(user_id: int, country_code: str, enabled: bool, r
     try:
         cur = conn.cursor()
         cur.execute(
-            "INSERT INTO pricing_category_fee_settings (user_id, country_code, enabled, updated_at) "
-            "VALUES (%s, %s, %s, %s) ON CONFLICT (user_id, country_code) "
-            "DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = EXCLUDED.updated_at",
-            (user_id, country_code, 1 if enabled else 0, now),
+            "INSERT INTO pricing_category_fee_settings (user_id, country_code, enabled, gap_threshold, updated_at) "
+            "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (user_id, country_code) "
+            "DO UPDATE SET enabled = EXCLUDED.enabled, gap_threshold = EXCLUDED.gap_threshold, "
+            "updated_at = EXCLUDED.updated_at",
+            (user_id, country_code, 1 if enabled else 0, gap, now),
         )
         cur.execute(
             "DELETE FROM pricing_category_fee_rules WHERE user_id = %s AND country_code = %s",
