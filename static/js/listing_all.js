@@ -404,10 +404,10 @@ window.loadalllisting = async function(country_code) {
                                 const priceValueHtml = hasPriceOverride
                                     ? `<input type="number" step="0.01" min="0" class="price-override-input"
                                         value="${row.override_price}"
-                                        style="font-size:25px; font-weight:bold; color:${priceColor};
+                                        style="font-size:20px; font-weight:bold; color:${priceColor};
                                                border:none; border-bottom:none; background:transparent;
                                                width:90px; padding:0;">`
-                                    : `<span class="disp-sale-price" style="font-size:25px; font-weight:bold; color:${priceColor};">
+                                    : `<span class="disp-sale-price" style="font-size:20px; font-weight:bold; color:${priceColor};">
                                         ${row.final_price ? Number(row.final_price).toLocaleString() : "ー"}
                                        </span>`;
 

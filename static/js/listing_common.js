@@ -2096,6 +2096,7 @@ function hideRowOverlay(table, asin) {
 // --- ▼ SECTION 16: Pre/ALL 共通「出品情報」欄（2列） ▼ ---
 // 左＝自分の側（情報取得・仕入価格・利益率・カテゴリー別手数料率の札）、右＝出品先の価格（Min・Max・最安値・選択競合）。
 // 見出しの幅を列ごとに固定して「：」の位置をそろえる。項目を足すときは内容に合う方の列へ。
+// 列幅が足りないとき（ブラウザが狭い）は flex-wrap で右の列が左の列の下に回り、元の縦1列の並びになる（左右の見出し幅が同じなので「：」もそろう）。
 // 札「カテ 12%」はカテゴリー別手数料率が使われた商品だけ（listed_items.catfee_*。基本設定のままなら何も出さない）。
 window.renderListingInfoGrid = function (row) {
     const statusLabel = row.information_status || "ー";
@@ -2123,8 +2124,8 @@ window.renderListingInfoGrid = function (row) {
     const R = "4.6em";   // 右の列の見出し幅（「選択競合」）
 
     return `
-        <div class="listing-info-grid" style="display:flex; gap:16px; align-items:flex-start;">
-            <div class="listing-info-left" style="min-width:12em;">
+        <div class="listing-info-grid" style="display:flex; flex-wrap:wrap; gap:0 10px; align-items:flex-start;">
+            <div class="listing-info-left" style="min-width:10.5em;">
                 ${line("情報取得", `<span class="disp-status"><b style="color:${statusLabel === 'INACTIVE' ? '#e68b02' : '#3528a7'};">${esc(statusLabel)}</b></span>`, L)}
                 ${line("仕入価格", `<span class="disp-home-price">${withShipping(row.home_price, row.home_shipping_amount, true)}</span>`, L)}
                 ${line("利益率", `<span>${row.profit_rate != null ? row.profit_rate + "%" : "ー"}</span>`, L, tipAttr, hasCatfee ? " cursor:help;" : "")}
