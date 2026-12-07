@@ -611,6 +611,69 @@ FOEP_CACHE_COLUMNS = {
     "fetched_at": "TEXT",                   # 取得日時（UTC）
 }
 
+# --- ▼ ASIN リサーチ（分析タブ「ASIN リサーチ」。中身は amazon/services/asin_research_service.py） ---
+#     出品（listed_items）とは完全に別。過去に売れた ASIN などを入れて、今出したらいくらで売れて利益が出るかを見るだけ。
+#     ここから出品・Pre 登録はしない
+ASIN_RESEARCH_BATCHES_COLUMNS = {
+    "id": "SERIAL PRIMARY KEY",
+    "user_id": "INTEGER NOT NULL",
+    "name": "TEXT NOT NULL",
+    "country_code": "TEXT NOT NULL",        # 調べる国（この環境のアカウントに設定がある国だけ）
+    "marketplace_id": "TEXT NOT NULL",
+    "created_at": "TEXT",
+    "fetched_at": "TEXT",                   # 最後に取得が最後まで終わった日時（UTC）
+}
+
+ASIN_RESEARCH_ITEMS_COLUMNS = {
+    "id": "SERIAL PRIMARY KEY",
+    "batch_id": "INTEGER NOT NULL",
+    "user_id": "INTEGER NOT NULL",
+    "asin": "TEXT NOT NULL",
+    # --- 読み込んだ情報（バイヤー履歴・CSV。買い手の個人情報は持たない） ---
+    "sold_markets": "TEXT",                 # 売れたマーケット（AU,US など）
+    "sold_count": "INTEGER",                # 売れた回数
+    "first_sold": "TEXT",                   # 最初に売れた日（YYYY-MM-DD）
+    "last_sold": "TEXT",                    # 最後に売れた日
+    "source_name": "TEXT",                  # 読み込み時の商品名
+    # --- カタログ ---
+    "jp_title": "TEXT",
+    "region_title": "TEXT",
+    "brand": "TEXT",
+    "product_type": "TEXT",                 # 調べる国の商品タイプ（無ければ JP）
+    "region_group": "TEXT",                 # 調べる国のランキングの大分類
+    "region_rank": "INTEGER",               # その大分類での順位
+    "length_cm": "REAL",
+    "width_cm": "REAL",
+    "height_cm": "REAL",
+    "weight_kg": "REAL",
+    "jp_catalog_status": "TEXT",            # OK / MISSING / ERROR
+    "region_catalog_status": "TEXT",        # OK / MISSING / ERROR
+    # --- 値段（その時点） ---
+    "home_price": "REAL",                   # 仕入値（JP・仕入条件で選んだ出品。円）
+    "home_offer_count": "INTEGER",
+    "home_status": "TEXT",                  # OK / NO_OFFERS / NOT_FOUND / ERROR
+    "region_lowest": "REAL",                # 一番安い他社（本体+送料・その国の通貨）
+    "region_compare": "REAL",               # 値段の計算で沿う他社価格（出品の計算と同じ選び方）
+    "region_buybox": "REAL",                # カート価格
+    "region_offer_count": "INTEGER",
+    "region_status": "TEXT",                # OK / NO_OFFERS / NOT_FOUND / ERROR
+    "error_message": "TEXT",
+    "fetched_at": "TEXT",                   # 取得日時（UTC）
+    # --- 計算結果（取得のたび・「再計算」で作り直す） ---
+    "fee_rate": "REAL",
+    "min_profit_rate": "REAL",
+    "shipping_fee": "REAL",                 # 国際送料（円）
+    "billable_weight": "REAL",
+    "min_price": "REAL",                    # 最低出品価格
+    "max_price": "REAL",
+    "list_price": "REAL",                   # 今出したときの出品価格（出品の計算と同じ決め方）
+    "profit_rate": "REAL",                  # その出品価格での利益率（%）
+    "profit_jpy": "REAL",                   # その出品価格での利益（円）
+    "lowest_profit_rate": "REAL",           # 一番安い他社と同じ値段で売ったときの利益率（%）
+    "ng_reasons": "TEXT",                   # 出品できない・止まる理由（カンマ区切り）
+    "calculated_at": "TEXT",
+}
+
 # --- ▼ ttl_state（TTL進行管理） ---
 TTL_STATE_COLUMNS = {
     "user_id": "INTEGER NOT NULL",
@@ -1166,6 +1229,13 @@ def migrate_db(db_name):
         cur.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_foep_cache_unique "
             "ON foep_cache(user_id, marketplace_id, sku)"
+        )
+        conn.commit()
+        migrate_table(conn, "asin_research_batches", ASIN_RESEARCH_BATCHES_COLUMNS)
+        migrate_table(conn, "asin_research_items", ASIN_RESEARCH_ITEMS_COLUMNS)
+        cur.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_asin_research_items_unique "
+            "ON asin_research_items(batch_id, asin)"
         )
         conn.commit()
         migrate_table(conn, "ttl_state", TTL_STATE_COLUMNS)

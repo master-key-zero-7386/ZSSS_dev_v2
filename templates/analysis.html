@@ -32,6 +32,22 @@
   min-height: 400px;
   max-height: none;
 }
+/* ASIN リサーチ：ペインごと縦スクロール。表は横スクロール */
+#analysis-pane-research.st-subtab-pane.active,
+#analysis-pane-research.st-subtab-pane.active > .card {
+  display: block;
+  overflow: visible;
+}
+#analysis-pane-research.st-subtab-pane.active { overflow-y: auto; }
+#analysis-pane-research .ar-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px; }
+#analysis-pane-research .ar-box { border:1px solid #ddd; border-radius:6px; padding:10px 12px; margin-bottom:12px; }
+#analysis-pane-research .ar-box h4 { margin:0 0 8px; font-size:14px; }
+#analysis-pane-research .ar-view-btn.active { background:#1976d2; color:#fff; }
+#analysis-pane-research table.ar-table th { cursor:pointer; white-space:nowrap; position:sticky; top:0; background:#f5f5f5; z-index:1; }
+#analysis-pane-research table.ar-table td { white-space:nowrap; font-size:12px; }
+#analysis-pane-research table.ar-table td.num { text-align:right; }
+#analysis-pane-research .ar-ng { color:#c62828; }
+#analysis-pane-research .ar-ok { color:#2e7d32; font-weight:600; }
 /* 手数料率：集計行は自然高さ、表が残りを使う */
 #analysis-pane-category-fee #category-fee-totals { flex: none; margin-bottom: 8px; }
 </style>
@@ -46,6 +62,7 @@
       <button class="st-subtab-btn" data-target="orbit-pane-ship-check">送料検証</button>
       <button class="st-subtab-btn" data-target="orbit-pane-card-pay">支払い予定</button>
       <button class="st-subtab-btn" data-target="analysis-pane-buybox">カート取得状況</button>
+      <button class="st-subtab-btn" data-target="analysis-pane-research">ASIN リサーチ</button>
   </div>
 
   <!-- ▼ SUBTAB: 売上トレンド（マーケット別 日次販売個数・旧Dashboardから移動） -->
@@ -352,6 +369,92 @@
                   </div>
               </div>
           </section>
+    </div>
+  </div>
+
+  <!-- ▼ SUBTAB: ASIN リサーチ（static/js/asin_research.js / amazon/services/asin_research_service.py）
+       出品・Pre とは完全に別。過去に売れた ASIN などを、今出したらいくらで売れて利益が出るか見るだけ -->
+  <div id="analysis-pane-research" class="st-subtab-pane">
+    <div class="card" id="asin-research-section">
+      <h3 style="font-size:20px; font-weight:800; margin:20px 0 10px 0;">ASIN リサーチ</h3>
+      <div style="font-size:13px; color:#555; line-height:1.7; margin-bottom:12px;">
+        過去に売れた ASIN などを入れて、今出品したらいくらで出て、利益が出るか・出せない理由は何かを見ます。
+        出品・Pre とは別の表なので、ここから出品されることはありません。値段の計算は出品と同じ設定（送料・手数料・カテゴリー別手数料率・最低利益率）を使います。
+      </div>
+
+      <div class="ar-box">
+        <h4>バッチ</h4>
+        <div class="ar-row">
+          <select id="ar-batch" style="min-width:280px;"></select>
+          <button type="button" id="ar-batch-delete" class="btn-cancel">このバッチを消す</button>
+          <span style="margin-left:18px;">新しく作る：</span>
+          <input type="text" id="ar-new-name" placeholder="名前（例：AU 売れた実績 2020〜）" style="width:240px;">
+          <select id="ar-new-country"></select>
+          <button type="button" id="ar-new-create" class="btn-blue">作る</button>
+        </div>
+      </div>
+
+      <div class="ar-box">
+        <h4>ASIN を入れる・書き出す</h4>
+        <div class="ar-row">
+          <span>売れたマーケット：</span>
+          <label><input type="checkbox" class="ar-market" value="AU" checked> AU</label>
+          <label><input type="checkbox" class="ar-market" value="US"> US</label>
+          <label><input type="checkbox" class="ar-market" value="CA"> CA</label>
+          <label>いつから <input type="date" id="ar-since"></label>
+          <button type="button" id="ar-import-history" class="btn-blue" title="バイヤー履歴を ASIN ごとにまとめて入れます（売れた回数・最初と最後の日・商品名）。マーケットは注文番号の先頭で決めます（1=US、2/5=AU、7=CA）">バイヤー履歴から読み込む</button>
+        </div>
+        <div class="ar-row">
+          <input type="file" id="ar-csv-file" accept=".csv,text/csv">
+          <button type="button" id="ar-import-csv" class="btn-blue" title="ASIN だけの CSV でも、ここで書き出した CSV でも読めます">CSV を読み込む</button>
+          <button type="button" id="ar-export" class="btn-cancel" title="ほかの環境（ZSSS → ATLAS など）で読み込めます">CSV で書き出す</button>
+        </div>
+      </div>
+
+      <div class="ar-box">
+        <h4>Amazon から取る</h4>
+        <div class="ar-row">
+          <button type="button" id="ar-fetch" class="btn-blue">まだ取っていない分を取る</button>
+          <button type="button" id="ar-fetch-all" class="btn-cancel">全部取り直す</button>
+          <button type="button" id="ar-stop" class="btn-cancel">停止</button>
+          <button type="button" id="ar-recalc" class="btn-cancel" title="Amazon には問い合わせず、取ってある値で計算だけやり直します（設定を変えたあと用）">再計算</button>
+          <span id="ar-msg" style="font-size:13px;"></span>
+        </div>
+        <div style="font-size:12px; color:#777;">
+          20件ずつ、TTL と同じ順番待ちに並んで取ります（TTL の取り分を残すため、あいだを空けます）。停止すると束の切れ目で止まり、取れた分は残ります。
+        </div>
+      </div>
+
+      <div class="ar-row">
+        <button type="button" class="ar-view-btn active" data-view="items">ASIN ごと</button>
+        <button type="button" class="ar-view-btn" data-view="product_type">商品タイプ別</button>
+        <button type="button" class="ar-view-btn" data-view="brand">ブランド別</button>
+        <span style="margin-left:14px;"></span>
+        <input type="text" id="ar-q" placeholder="ASIN・商品名・ブランドで絞る" style="width:220px;">
+        <label>売れた回数 <input type="number" id="ar-min-sold" min="0" style="width:60px;"> 回以上</label>
+        <select id="ar-filter-state">
+          <option value="">判定：全部</option>
+          <option value="ok">出せる</option>
+          <option value="win">出せる・最安以下で出せる</option>
+          <option value="ng">出せない理由あり</option>
+          <option value="unfetched">未取得</option>
+        </select>
+        <select id="ar-filter-listing">
+          <option value="">今の出品：全部</option>
+          <option value="none">出品していない</option>
+          <option value="LIVE">LIVE</option>
+          <option value="other">登録あり（LIVE 以外）</option>
+        </select>
+        <select id="ar-filter-ptype"><option value="">商品タイプ：全部</option></select>
+        <span id="ar-count" style="font-size:13px; color:#555;"></span>
+      </div>
+      <div id="ar-summary" style="font-size:13px; margin-bottom:8px;"></div>
+      <div style="max-height:calc(100vh - 160px); overflow:auto;">
+        <table class="table ar-table" id="ar-table" style="width:auto;">
+          <thead></thead>
+          <tbody></tbody>
+        </table>
+      </div>
     </div>
   </div>
 </div>

@@ -156,6 +156,20 @@ override_seller, admin/admin_market, api_raw_check, shipping, pricing_v2).
   the screen classifies it against the current `listed_items` final/min price: A ≤FOEP, B min≤FOEP<final (値下げで取れる),
   C FOEP<min, D OFFER/ASIN_NOT_ELIGIBLE, E other. A whole-batch failure retries the same chunk 3 times, then stops.
   Progress is in memory only (restart loses it; saved rows stay).
+- **ASIN リサーチ** (`services/asin_research_service.py`, `routes/routes_asin_research.py`, `static/js/asin_research.js`,
+  分析 tab subtab). Analysis only, completely separate from listings (2026-12-07 ユーザー決定: Pre に入れると本当に出したい物と
+  混ざるため): its own tables `asin_research_batches` / `asin_research_items`; never write `listed_items`, Pre,
+  `pricing_cache` or `catalog_cache`, never list anything. A batch = name + target country (only countries in this
+  environment's `marketplaces`; API calls use only this environment's account, same as TTL). ASINs come from バイヤー履歴
+  (grouped per ASIN; market from the order_id prefix 1=US, 2/5=AU incl. NZ, 7=CA — ship country ignored; no buyer
+  personal info copied) or CSV (ASIN only, or this tool's own export, so ZSSS's history can be moved to ATLAS). On a
+  button press, a background thread fetches JP + target catalog/pricing 20 ASINs at a time through the shared
+  `wait_for_*_batch_slot()` plus an extra wait after each call (`PRICING_EXTRA_WAIT_SEC`) so TTL keeps most of the
+  pricing quota; one batch at a time per process; 停止 stops between chunks. A batch-wide failure retries 3 times then
+  stops (saved rows stay, 「まだ取っていない分を取る」 resumes). The price math mirrors `update_listing_price` (HOME cost
+  selection, region competitor selection, category fee, P_min/P_max, `decide_listing_price`, NG reasons incl. SIZE_LIMIT /
+  SHIP_RATIO / blacklist / NG word / MAX_PRICE / COMPETITOR_RATIO); when that logic changes, update `calculate_item` too.
+  「再計算」 redoes the math from stored values without API calls.
 - `core/` — pricing business logic: `price_calculator.py`, `pricing_strategy.py`, `fx_rate.py`.
 - `services/` — `blacklist_service.py`, `listing_submit_service.py`, `ttl_stop_service.py`.
 - `background/` — long-running daemon loops started from `app.py`:

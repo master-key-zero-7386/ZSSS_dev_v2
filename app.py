@@ -39,6 +39,7 @@ from amazon.background.buybox.buybox_loop import run_buybox_loop
 from amazon.background.settlement.settlement_loop import run_settlement_loop
 from amazon.routes.routes_override_seller import override_seller_bp
 from amazon.routes.routes_orbit import orbit_bp
+from amazon.routes.routes_asin_research import asin_research_bp
 
 
 # ✅ コマンド引数から実行モードを判定（デフォルトは "dev"）
@@ -85,6 +86,7 @@ app.register_blueprint(api_raw_check_bp) # APIチェック用　
 app.register_blueprint(shipping_bp, url_prefix="/api")
 app.register_blueprint(pricing_v2_bp)
 app.register_blueprint(orbit_bp)
+app.register_blueprint(asin_research_bp)  # 分析タブ「ASIN リサーチ」
 
 
 # first loop常駐起動
