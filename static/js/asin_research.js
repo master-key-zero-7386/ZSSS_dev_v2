@@ -211,6 +211,19 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
+  // ASIN 欄は Pre/ALL と同じ：ASIN を押すとコピー（listing_common.js の .asin-cell 共通処理）、
+  // 下の JP / 出品先の国ボタンでそれぞれの Amazon の商品ページを開く
+  function asinCell(asin, country, dom) {
+    const a = esc(asin);
+    return `<strong class="asin-cell" data-asin="${a}" style="color:#007bff; cursor:pointer; text-decoration:underline;">${a}</strong>
+      <div style="margin-top:3px;">
+        <a href="https://www.amazon.co.jp/dp/${a}" target="_blank" rel="noopener" style="text-decoration:none;"><button type="button"
+          style="margin-right:4px; padding:1px 7px; font-size:12px; border:1px solid #f1c694; border-radius:4px; background:#f7f1ea; cursor:pointer;">JP</button></a><a
+          href="https://www.amazon.${dom}/dp/${a}" target="_blank" rel="noopener" style="text-decoration:none;"><button type="button"
+          style="padding:1px 7px; font-size:12px; border:1px solid #62c0f7; border-radius:4px; background:#62c0f7; color:#fff; cursor:pointer;">${esc(country)}</button></a>
+      </div>`;
+  }
+
   function head(cols) {
     table.querySelector("thead").innerHTML = "<tr>" + cols.map(([k, label]) =>
       `<th data-key="${k}">${esc(label)}${sort.key === k ? (sort.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("") + "</tr>";
@@ -239,8 +252,7 @@ document.addEventListener("DOMContentLoaded", () => {
           : `<span class="ar-ng">${esc(it.ng_labels || "出せない")}</span>`;
         const prColor = it.profit_rate == null ? "" : it.profit_rate < 0 ? ' style="color:#c62828;"' : "";
         return `<tr${it.error_message ? ` title="${esc(it.error_message)}"` : ""}>
-          <td><a href="https://www.amazon.${dom}/dp/${esc(it.asin)}" target="_blank" rel="noopener">${esc(it.asin)}</a>
-              <a href="https://www.amazon.co.jp/dp/${esc(it.asin)}" target="_blank" rel="noopener" style="font-size:11px;">JP</a></td>
+          <td>${asinCell(it.asin, country, dom)}</td>
           <td style="max-width:300px; overflow:hidden; text-overflow:ellipsis;" title="${esc(name)}">${esc(name)}</td>
           <td>${esc(it.brand)}</td><td>${esc(it.product_type)}</td>
           <td class="num">${num(it.sold_count)}</td><td>${esc(it.last_sold)}</td><td>${esc(it.sold_markets)}</td>
