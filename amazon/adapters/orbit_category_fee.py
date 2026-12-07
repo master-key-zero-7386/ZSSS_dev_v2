@@ -141,7 +141,7 @@ def _aggregate(items: dict, types: dict, since: str = None) -> dict:
         for key, bucket in (((market, ptype), groups), (market, markets)):
             g = bucket.setdefault(key, {
                 "rates": [], "other_fee": 0.0, "other_count": 0, "other_names": set(),
-                "asins": [], "last_date": None, "currency": it["currency"],
+                "asins": [], "last_date": None, "last_rate": None, "currency": it["currency"],
             })
             g["rates"].append(rate)
             if it["other_fee"]:
@@ -150,7 +150,10 @@ def _aggregate(items: dict, types: dict, since: str = None) -> dict:
                 g["other_names"] |= it["other_names"]
             if it["asin"] and it["asin"] not in g["asins"]:
                 g["asins"].append(it["asin"])
-            if it["posted_date"] and (not g["last_date"] or it["posted_date"] > g["last_date"]):
+            if it["posted_date"] and (not g["last_date"] or it["posted_date"] >= g["last_date"]):
+                # 最後に決済された注文の率（同じ日なら率の高いほう＝見落とさない側）
+                if it["posted_date"] > (g["last_date"] or "") or rate > (g["last_rate"] or 0):
+                    g["last_rate"] = rate
                 g["last_date"] = it["posted_date"]
 
     def _row(g):
@@ -164,6 +167,7 @@ def _aggregate(items: dict, types: dict, since: str = None) -> dict:
             "other_names": sorted(g["other_names"]),
             "asins": g["asins"][:5],
             "last_date": g["last_date"],
+            "last_rate": round(g["last_rate"], 1) if g["last_rate"] is not None else None,
         }
 
     rows = [

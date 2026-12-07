@@ -442,36 +442,57 @@
     </div>
 
     <div id="pricing-pane-category-fee" class="st-subtab-pane">
-        <!-- カテゴリ別手数料率（static/js/pricing_category_fee.js） -->
+        <!-- カテゴリー別手数料率（static/js/pricing_category_fee.js） -->
         <section class="pricing-section" id="category-fee-section" style="margin-bottom:40px;">
             <h3 style="font-size:20px; font-weight:800; margin:30px 0 15px 0;">カテゴリー別手数料率</h3>
             <div style="margin-left:25px; padding-left:20px;">
                 <div style="font-size:13px; color:#555; line-height:1.7; margin-bottom:12px;">
-                    ON にすると、下の表の商品タイプの出品だけ、「基本設定」の Amazon Fee と Min Profit Margin の代わりにこの表の数字で値段を計算します。表に無い商品は基本設定のままです。
-                    手数料率は Amazon の手数料表の%をそのまま入れてください（基本設定の Amazon Fee と同じく、式の中で ×(1＋GST/VAT) されます）。
-                    「決済の実績」は実際に取られた手数料率で、直近 <span id="category-fee-recent-days">90</span> 日の決済から集計します（その期間に無いものは全期間の値で「古い」と出ます）。
-                    「実績の候補」は実績を表に入れる率に直したもの（AU は ÷1.21）。設定と候補がズレている行に印が付きます（赤＝設定が実績より低い・赤字の危険、灰＝設定が実績より高い・安全側）。
-                    値段は ON/OFF を保存したあと、次の TTL の巡回で順番に変わります。この国の設定はこの表だけで保存されます（基本設定の Save とは別）。
+                    「適用」にチェックを入れて保存した商品タイプだけ、基本設定の Amazon Fee・Min Profit Margin の代わりにこの表の率で値段を計算します。それ以外は基本設定のままです。
+                    手数料率は Amazon の手数料表の%を入れてください。「決済の実績」も手数料表と同じ基準で出しているので、そのまま見比べられます（直近 <span id="category-fee-recent-days">90</span> 日の決済。無いものは全期間で「古い」）。
+                    値段は保存したあと、次の TTL の巡回で順番に変わります。この国の表は「この表を保存」だけで保存されます（基本設定の Save とは別）。
                 </div>
                 <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:10px;">
-                    <label style="font-weight:700; display:flex; align-items:center; gap:6px;">
-                        <input type="checkbox" id="category-fee-enabled"> この国で ON にする
-                    </label>
                     <span id="category-fee-country" style="color:#777;"></span>
+                    <span id="category-fee-base" style="font-size:13px;"></span>
                     <button type="button" id="category-fee-save" class="btn-blue">この表を保存</button>
                     <button type="button" id="category-fee-simulate" class="btn-blue">試算</button>
+                    <button type="button" id="category-fee-unapply-all" class="btn-blue">全部の適用を外す</button>
+                    <button type="button" id="category-fee-history-btn" class="btn-blue">履歴を見る</button>
                     <span id="category-fee-msg" style="font-size:13px;"></span>
                 </div>
                 <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:10px; font-size:13px;">
                     <label style="display:flex; align-items:center; gap:6px;">
-                        印を付けるズレ：<input type="number" id="category-fee-gap" class="input" step="0.1" min="0" value="0.5" style="width:70px;"> ポイント以上
+                        判定のズレの幅：<input type="number" id="category-fee-gap" class="input" step="0.1" min="0" value="0.5" style="width:70px;"> ポイント以上
                     </label>
                     <span id="category-fee-gap-summary"></span>
                 </div>
+
+                <!-- 採用履歴（見るだけ） -->
+                <div id="category-fee-history" style="display:none; margin-bottom:12px; padding:10px 12px; border:1px solid #ddd; border-radius:6px; background:#fafafa;">
+                    <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:8px; font-size:13px;">
+                        <b>採用履歴</b>
+                        <label>商品タイプ：<select id="category-fee-history-type" class="input"><option value="">すべて</option></select></label>
+                        <span id="category-fee-history-note" style="color:#777;"></span>
+                        <button type="button" id="category-fee-history-close" class="btn-blue">閉じる</button>
+                    </div>
+                    <div style="max-height:360px; overflow:auto;">
+                        <table class="table" id="category-fee-history-table" style="width:auto; font-size:13px;">
+                            <thead><tr>
+                                <th>日時</th><th>商品タイプ</th><th>内容</th><th>手数料率</th><th>最低利益率</th><th>その時の決済の実績</th>
+                            </tr></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+
                 <table class="table" id="category-fee-rules" style="width:auto;">
                     <thead><tr>
-                        <th>商品タイプ</th><th>手数料率（％）</th><th>最低利益率（％）</th><th title="取り込んだ決済レポートで、この商品タイプに実際にかかった販売手数料率（真ん中の値・件数・幅）。表の数字を変えても変わりません">決済の実績</th>
-                        <th title="実績を表に入れる率に直したもの（AU は ÷1.21）。設定とズレていると印が付きます">実績の候補</th>
+                        <th title="チェックして保存した行だけ値段の計算に使います">適用</th>
+                        <th title="保存済みの状態で、今この商品タイプの値段に使われている 手数料率 / 最低利益率">現在の計算</th>
+                        <th>商品タイプ</th><th>手数料率（％）</th><th>最低利益率（％）</th>
+                        <th title="この商品タイプで実際に取られた手数料率（Amazon の手数料表と同じ基準）。真ん中の値・件数・幅">決済の実績</th>
+                        <th>判定</th>
+                        <th title="今の率で適用を始めた日">適用日</th>
                         <th>LIVE の出品</th><th>うち最低価格で出品中</th><th>最低価格の変化</th><th></th>
                     </tr></thead>
                     <tbody></tbody>
@@ -480,12 +501,12 @@
                 <button type="button" id="category-fee-from-actuals" class="btn-blue" style="margin-top:8px;">決済の実績から追加</button>
                 <div id="category-fee-cand" style="display:none; margin-top:10px; padding:10px 12px; border:1px solid #ddd; border-radius:6px; background:#fafafa;">
                     <div style="font-size:13px; color:#555; line-height:1.7; margin-bottom:8px;">
-                        決済の実績がある商品タイプのうち、まだ表に無いものです（件数の多い順）。チェックして「表に追加」を押すと下の表に行が増えます（まだ保存されません。数字は追加したあとに書き換えられます）。
+                        決済の実績がある商品タイプのうち、まだ表に無いものです（件数の多い順）。チェックして「表に追加」を押すと表に行が増えます（適用なし・まだ保存されません。数字は追加したあとに書き換えられます）。
                         <span id="category-fee-cand-note"></span>
                     </div>
                     <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:8px;">
                         <label style="display:flex; align-items:center; gap:6px;">
-                            <input type="checkbox" id="category-fee-cand-diff-only" checked> 候補が基本設定の Amazon Fee と「印を付けるズレ」以上違うものだけ表示
+                            <input type="checkbox" id="category-fee-cand-diff-only" checked> 基本設定の Amazon Fee と「判定のズレの幅」以上違うものだけ表示
                         </label>
                         <label style="display:flex; align-items:center; gap:6px;">
                             <input type="checkbox" id="category-fee-cand-all"> 表示中をすべてチェック
@@ -496,7 +517,7 @@
                     <div style="max-height:360px; overflow:auto;">
                         <table class="table" id="category-fee-cand-table" style="width:auto;">
                             <thead><tr>
-                                <th></th><th>商品タイプ</th><th>件数</th><th title="実際に取られた手数料率（税込の手数料 ÷ 税抜の販売額）。真ん中の値と幅">決済の実績</th><th title="表に入れる手数料率。AU は実績 ÷ 1.21（式の中で ×1.1×1.1 されるため）">手数料率の候補</th>
+                                <th></th><th>商品タイプ</th><th>件数</th><th>決済の実績</th><th>基本設定との差</th>
                             </tr></thead>
                             <tbody></tbody>
                         </table>

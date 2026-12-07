@@ -2,12 +2,15 @@
 # ファイル名: amazon\core\category_fee.py
 # 目的: カテゴリ別手数料率 ― 商品タイプ（カタログの productType）ごとに、
 #       値段の計算に使う「Amazon手数料率」と「最低利益率」を置き換える。
-#   - 国ごとの ON/OFF（pricing_category_fee_settings）。OFF の国と、表に無い商品タイプは
-#     pricing_master_rules のまま（値段は1円も変わらない）
+#   - 表は国ごと。値段の計算に使うのは「適用」（applied=1）の行だけ。適用の無い行・表に無い商品タイプは
+#     pricing_master_rules のまま（値段は1円も変わらない）。国全体の ON/OFF は 2026-12-07 にやめた
+#     （pricing_category_fee_settings.enabled は古い値が残るだけで使わない）
 #   - 手数料率は pricing_master_rules.amazon_fee_rate と同じ意味（式の中で ×(1+税率) される）。
 #     Amazon の手数料表の%をそのまま入れれば、決済の実績と合う（AU のおもちゃ 12%・CA 15%）
-#   - 最初に画面を開いた国には、おもちゃ系の商品タイプを OFF のまま入れておく
-#   - 決済の実績（参考）は amazon/adapters/orbit_category_fee.py
+#   - 保存で変わった行は pricing_category_fee_history に残す（採用履歴。見るだけ）
+#   - 最初に画面を開いた国には、おもちゃ系の商品タイプを適用なしで入れておく
+#   - 決済の実績（参考）は amazon/adapters/orbit_category_fee.py。画面には手数料表と同じ基準に直して出す
+#     （to_setting_basis。GST などの国ごとの仕組みは画面に出さない）
 # ==========================================
 
 import json
@@ -23,18 +26,18 @@ DEFAULT_PRODUCT_TYPES = [
 DEFAULT_FEE_RATES = {"AU": 12.0, "CA": 15.0, "US": 15.0}
 DEFAULT_MIN_PROFIT_RATE = 0.0
 
-# 決済の実績（手数料 ÷ 税抜の販売額）を「表に入れる手数料率」に直す割り数。
-# AU は手数料が税込の値段にかかり、さらに手数料に GST 10% が付くので 実績 ≒ 設定 × 1.1 × 1.1。
-# price_calculator も 設定の率 × (1+GST) で計算しているので、表には ÷1.21 した値を入れる。CA はそのまま
+# 決済の実績（手数料 ÷ 税抜の販売額）を「Amazon の手数料表の率」（＝表に入れる率）に直す割り数。
+# AU は手数料が税込の値段にかかり、さらに手数料に GST 10% が付くので 実績 ≒ 手数料表 × 1.1 × 1.1。CA はそのまま。
+# ★ 新しい国を増やすときは、その国の決済の仕組みを調べてここに足す（画面の利用者は意識しない）
 ACTUAL_TO_SETTING_DIVISOR = {"AU": 1.21}
-DEFAULT_GAP_THRESHOLD = 0.5  # 画面の印（設定と候補のズレ）の幅の初期値。値段には使わない
+DEFAULT_GAP_THRESHOLD = 0.5  # 画面の判定（表の率と実績のズレ）の幅の初期値。値段には使わない
 
 
-def suggest_fee_rate(country_code: str, actual_median):
-    """決済の実績（中央値%）から、表に入れる手数料率の候補（小数1桁）を出す。"""
-    if actual_median is None:
+def to_setting_basis(country_code: str, actual_rate):
+    """決済の実績（%）を手数料表と同じ基準（小数1桁）に直す。"""
+    if actual_rate is None:
         return None
-    return round(float(actual_median) / ACTUAL_TO_SETTING_DIVISOR.get((country_code or "").upper(), 1.0), 1)
+    return round(float(actual_rate) / ACTUAL_TO_SETTING_DIVISOR.get((country_code or "").upper(), 1.0), 1)
 
 
 # --- ▼ SECTION 01: 設定の読み書き ▼ ---
@@ -51,21 +54,22 @@ def _seed_defaults(cur, user_id: int, country_code: str):
     for pt in DEFAULT_PRODUCT_TYPES:
         cur.execute(
             "INSERT INTO pricing_category_fee_rules "
-            "(user_id, country_code, product_type, fee_rate, min_profit_rate, updated_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (user_id, country_code, product_type) DO NOTHING",
+            "(user_id, country_code, product_type, fee_rate, min_profit_rate, applied, updated_at) "
+            "VALUES (%s, %s, %s, %s, %s, 0, %s) ON CONFLICT (user_id, country_code, product_type) DO NOTHING",
             (user_id, country_code, pt, fee, DEFAULT_MIN_PROFIT_RATE, now),
         )
 
 
 def get_category_fee_settings(user_id: int, country_code: str, *, seed: bool = False) -> dict:
-    """{enabled: bool, gap_threshold: float, rows: [{product_type, fee_rate, min_profit_rate}]}。
+    """{enabled, gap_threshold, rows: [{product_type, fee_rate, min_profit_rate, applied, applied_at}]}。
+    enabled は「適用の行が1つでもあるか」（カート取得状況の記録用。国の ON/OFF はもう無い）。
     seed=True なら初回に既定を入れる"""
     country_code = (country_code or "").upper()
     conn = get_conn("a_pricing_settings.db")
     try:
         cur = conn.cursor()
         cur.execute(
-            "SELECT enabled, gap_threshold FROM pricing_category_fee_settings WHERE user_id = %s AND country_code = %s",
+            "SELECT gap_threshold FROM pricing_category_fee_settings WHERE user_id = %s AND country_code = %s",
             (user_id, country_code),
         )
         row = cur.fetchone()
@@ -73,15 +77,17 @@ def get_category_fee_settings(user_id: int, country_code: str, *, seed: bool = F
             _seed_defaults(cur, user_id, country_code)
             conn.commit()
         cur.execute(
-            "SELECT product_type, fee_rate, min_profit_rate FROM pricing_category_fee_rules "
-            "WHERE user_id = %s AND country_code = %s ORDER BY product_type",
+            "SELECT product_type, fee_rate, min_profit_rate, COALESCE(applied, 0) AS applied, applied_at "
+            "FROM pricing_category_fee_rules WHERE user_id = %s AND country_code = %s ORDER BY product_type",
             (user_id, country_code),
         )
         rows = [dict(r) for r in cur.fetchall()]
     finally:
         conn.close()
+    for r in rows:
+        r["applied"] = bool(r["applied"])
     gap = row["gap_threshold"] if row and row["gap_threshold"] is not None else DEFAULT_GAP_THRESHOLD
-    return {"enabled": bool(row and row["enabled"]), "gap_threshold": float(gap), "rows": rows}
+    return {"enabled": any(r["applied"] for r in rows), "gap_threshold": float(gap), "rows": rows}
 
 
 def _num(v):
@@ -91,45 +97,115 @@ def _num(v):
         return None
 
 
-def save_category_fee_settings(user_id: int, country_code: str, enabled: bool, rows: list,
-                               gap_threshold=None) -> dict:
-    """表を丸ごと入れ替える（画面に無い商品タイプは消える）。gap_threshold は印の幅（表示だけ）"""
+def _history_actions(old, new):
+    """1行の変更 → 履歴の action のリスト（old/new は None か {fee_rate, min_profit_rate, applied}）"""
+    if old is None:
+        return ["add"]
+    if new is None:
+        return ["delete"]
+    acts = []
+    if old["applied"] != new["applied"]:
+        acts.append("apply" if new["applied"] else "unapply")
+    if old["fee_rate"] != new["fee_rate"] or old["min_profit_rate"] != new["min_profit_rate"]:
+        acts.append("change")
+    return acts
+
+
+def save_category_fee_settings(user_id: int, country_code: str, rows: list, *,
+                               gap_threshold=None, actuals: dict = None) -> dict:
+    """表を丸ごと入れ替える（画面に無い商品タイプは消える）。変わった行は採用履歴に残す。
+    rows: [{product_type, fee_rate, min_profit_rate, applied}]。gap_threshold は判定の幅（表示だけ）。
+    actuals: {商品タイプ: {"rate", "count"}}（履歴に「その時の実績」として残す。無くてもよい）"""
     country_code = (country_code or "").upper()
     now = datetime.utcnow().isoformat()
     gap = _num(gap_threshold)
     if gap is None or gap < 0:
         gap = DEFAULT_GAP_THRESHOLD
+    actuals = actuals or {}
     clean = {}
     for r in rows or []:
         pt = (r.get("product_type") or "").strip().upper()
         if pt:
-            clean[pt] = (_num(r.get("fee_rate")), _num(r.get("min_profit_rate")))
+            clean[pt] = {"fee_rate": _num(r.get("fee_rate")), "min_profit_rate": _num(r.get("min_profit_rate")),
+                         "applied": bool(r.get("applied"))}
 
     conn = get_conn("a_pricing_settings.db")
     try:
         cur = conn.cursor()
         cur.execute(
+            "SELECT product_type, fee_rate, min_profit_rate, COALESCE(applied, 0) AS applied, applied_at "
+            "FROM pricing_category_fee_rules WHERE user_id = %s AND country_code = %s",
+            (user_id, country_code),
+        )
+        old_rows = {r["product_type"]: {"fee_rate": r["fee_rate"], "min_profit_rate": r["min_profit_rate"],
+                                        "applied": bool(r["applied"]), "applied_at": r["applied_at"]}
+                    for r in cur.fetchall()}
+
+        cur.execute(
             "INSERT INTO pricing_category_fee_settings (user_id, country_code, enabled, gap_threshold, updated_at) "
-            "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (user_id, country_code) "
-            "DO UPDATE SET enabled = EXCLUDED.enabled, gap_threshold = EXCLUDED.gap_threshold, "
-            "updated_at = EXCLUDED.updated_at",
-            (user_id, country_code, 1 if enabled else 0, gap, now),
+            "VALUES (%s, %s, 0, %s, %s) ON CONFLICT (user_id, country_code) "
+            "DO UPDATE SET gap_threshold = EXCLUDED.gap_threshold, updated_at = EXCLUDED.updated_at",
+            (user_id, country_code, gap, now),
         )
         cur.execute(
             "DELETE FROM pricing_category_fee_rules WHERE user_id = %s AND country_code = %s",
             (user_id, country_code),
         )
-        for pt, (fee, m_min) in clean.items():
+        for pt, n in clean.items():
+            o = old_rows.get(pt)
+            # 適用日：適用を始めたとき・適用中に率を変えたときは今、それ以外は前のまま（適用なしは空）
+            if not n["applied"]:
+                applied_at = None
+            elif o and o["applied"] and o["applied_at"] and \
+                    o["fee_rate"] == n["fee_rate"] and o["min_profit_rate"] == n["min_profit_rate"]:
+                applied_at = o["applied_at"]
+            else:
+                applied_at = now
             cur.execute(
                 "INSERT INTO pricing_category_fee_rules "
-                "(user_id, country_code, product_type, fee_rate, min_profit_rate, updated_at) "
-                "VALUES (%s, %s, %s, %s, %s, %s)",
-                (user_id, country_code, pt, fee, m_min, now),
+                "(user_id, country_code, product_type, fee_rate, min_profit_rate, applied, applied_at, updated_at) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                (user_id, country_code, pt, n["fee_rate"], n["min_profit_rate"], 1 if n["applied"] else 0,
+                 applied_at, now),
             )
+
+        for pt in sorted(set(old_rows) | set(clean)):
+            o, n = old_rows.get(pt), clean.get(pt)
+            a = actuals.get(pt) or {}
+            for act in _history_actions(o, n):
+                cur.execute(
+                    "INSERT INTO pricing_category_fee_history "
+                    "(user_id, country_code, product_type, action, old_fee_rate, new_fee_rate, "
+                    " old_min_profit_rate, new_min_profit_rate, old_applied, new_applied, "
+                    " actual_rate, actual_count, created_at) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    (user_id, country_code, pt, act,
+                     o["fee_rate"] if o else None, n["fee_rate"] if n else None,
+                     o["min_profit_rate"] if o else None, n["min_profit_rate"] if n else None,
+                     (1 if o["applied"] else 0) if o else None, (1 if n["applied"] else 0) if n else None,
+                     a.get("rate"), a.get("count"), now),
+                )
         conn.commit()
     finally:
         conn.close()
     return get_category_fee_settings(user_id, country_code)
+
+
+def get_category_fee_history(user_id: int, country_code: str, limit: int = 500) -> list:
+    """採用履歴（新しい順）。見るだけ"""
+    conn = get_conn("a_pricing_settings.db")
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT product_type, action, old_fee_rate, new_fee_rate, old_min_profit_rate, new_min_profit_rate, "
+            "old_applied, new_applied, actual_rate, actual_count, created_at "
+            "FROM pricing_category_fee_history WHERE user_id = %s AND country_code = %s "
+            "ORDER BY created_at DESC, id DESC LIMIT %s",
+            (user_id, (country_code or "").upper(), limit),
+        )
+        return [dict(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
 
 
 # --- ▼ SECTION 02: 商品タイプの取得（この環境の catalog_cache。REGION を優先、無ければ HOME） ▼ ---
@@ -174,20 +250,20 @@ def load_product_types(asins, marketplace_id: str) -> dict:
 
 # --- ▼ SECTION 03: 値段の計算への適用 ▼ ---
 def apply_category_fee(rules: dict, *, user_id: int, country_code: str, asin: str, marketplace_id: str) -> dict:
-    """ON の国で、その ASIN の商品タイプが表にあれば、手数料率・最低利益率を置き換えた rules のコピーを返す。
-    それ以外は rules をそのまま返す（OFF の間は値段の計算に何の影響も無い）"""
+    """その ASIN の商品タイプが表にあって「適用」なら、手数料率・最低利益率を置き換えた rules のコピーを返す。
+    それ以外は rules をそのまま返す（適用の行が無い国は、商品タイプも調べずに今のまま）"""
     if not rules or not asin:
         return rules
     # 出品の値段の計算を止めないよう、ここで失敗したら今の設定のまま計算する
     try:
-        settings = get_category_fee_settings(user_id, country_code)
-        if not settings["enabled"] or not settings["rows"]:
+        applied_rows = [r for r in get_category_fee_settings(user_id, country_code)["rows"] if r["applied"]]
+        if not applied_rows:
             return rules
         ptype = load_product_types([asin], marketplace_id).get(asin)
     except Exception as e:
         print(f"[category_fee] apply_category_fee skipped ({country_code} {asin}): {e}")
         return rules
-    rule = next((r for r in settings["rows"] if r["product_type"] == ptype), None) if ptype else None
+    rule = next((r for r in applied_rows if r["product_type"] == ptype), None) if ptype else None
     if not rule:
         return rules
 

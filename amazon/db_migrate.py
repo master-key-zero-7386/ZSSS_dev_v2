@@ -548,7 +548,27 @@ PRICING_CATEGORY_FEE_RULES_COLUMNS = {
     "product_type": "TEXT NOT NULL",        # カタログの productType（TOY_FIGURE 等）
     "fee_rate": "REAL",                     # Amazon手数料率（％。pricing_master_rules.amazon_fee_rate と同じ意味）
     "min_profit_rate": "REAL",              # 最低利益率（％）
+    "applied": "INTEGER",                   # 1=値段の計算に使う（行ごと。国の ON/OFF の代わり）。NULL は移行前
+    "applied_at": "TEXT",                   # 今の率で適用を始めた日時（適用開始・適用中の率の変更で更新）
     "updated_at": "TEXT",
+}
+
+# カテゴリ別手数料率の採用履歴（「この表を保存」で変わった行だけ。見るだけで消さない）
+PRICING_CATEGORY_FEE_HISTORY_COLUMNS = {
+    "id": "SERIAL PRIMARY KEY",
+    "user_id": "INTEGER NOT NULL",
+    "country_code": "TEXT NOT NULL",
+    "product_type": "TEXT NOT NULL",
+    "action": "TEXT NOT NULL",              # add / delete / apply / unapply / change
+    "old_fee_rate": "REAL",
+    "new_fee_rate": "REAL",
+    "old_min_profit_rate": "REAL",
+    "new_min_profit_rate": "REAL",
+    "old_applied": "INTEGER",
+    "new_applied": "INTEGER",
+    "actual_rate": "REAL",                  # その時の決済の実績（手数料表と同じ基準・直近の中央値）
+    "actual_count": "INTEGER",
+    "created_at": "TEXT",
 }
 
 # --- ▼ カート取得状況の日ごとの記録（Pricing 設定「カート取得状況」。中身は amazon/services/buybox_stats_service.py） ---
@@ -1139,6 +1159,7 @@ def migrate_db(db_name):
         migrate_table(conn, "pricing_master_rules", PRICING_MASTER_RULES_COLUMNS)
         migrate_table(conn, "pricing_category_fee_settings", PRICING_CATEGORY_FEE_SETTINGS_COLUMNS)
         migrate_table(conn, "pricing_category_fee_rules", PRICING_CATEGORY_FEE_RULES_COLUMNS)
+        migrate_table(conn, "pricing_category_fee_history", PRICING_CATEGORY_FEE_HISTORY_COLUMNS)
         migrate_table(conn, "buybox_daily_stats", BUYBOX_DAILY_STATS_COLUMNS)
         migrate_table(conn, "foep_cache", FOEP_CACHE_COLUMNS)
         cur = conn.cursor()
@@ -1722,6 +1743,24 @@ def add_unique_indexes():  # UNIQUE制約
     cur.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_pricing_category_fee_rules_unique "
         "ON pricing_category_fee_rules(user_id, country_code, product_type)"
+    )
+
+    # 国の ON/OFF をやめて行ごとの「適用」にした（2026-12-07）。applied がまだ無い行だけ、その国が ON だったら
+    # 適用ありにする（OFF の国は全部適用なし＝値段は今と同じ）。2回目以降は対象が無いので何もしない
+    cur.execute(
+        "UPDATE pricing_category_fee_rules r SET "
+        "applied = COALESCE((SELECT s.enabled FROM pricing_category_fee_settings s "
+        "  WHERE s.user_id = r.user_id AND s.country_code = r.country_code), 0) "
+        "WHERE r.applied IS NULL"
+    )
+    cur.execute(
+        "UPDATE pricing_category_fee_rules SET applied_at = updated_at "
+        "WHERE applied = 1 AND applied_at IS NULL"
+    )
+
+    cur.execute(
+        "CREATE INDEX IF NOT EXISTS idx_pricing_category_fee_history_lookup "
+        "ON pricing_category_fee_history(user_id, country_code, created_at)"
     )
 
     cur.execute(

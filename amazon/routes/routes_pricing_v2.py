@@ -26,7 +26,8 @@ from amazon.adapters.pricing_rules_adapter import PricingRulesAdapter
 from amazon.core.price_calculator import (calculate_listing_price, calculate_shipping_result, get_shipping_rate, get_shipping_config, get_pricing_master_rule)
 from amazon.core.pricing_strategy import decide_listing_price
 from amazon.shipping_calc import get_ems_limits, find_size_limit_hits, get_ship_ratio_limit, calc_ship_ratio
-from amazon.core.category_fee import apply_category_fee, get_category_fee_settings, save_category_fee_settings, simulate_category_fee, suggest_fee_rate
+from amazon.core.category_fee import (apply_category_fee, get_category_fee_settings, save_category_fee_settings,
+                                      simulate_category_fee, to_setting_basis, get_category_fee_history)
 from amazon.adapters.orbit_category_fee import get_category_fee_rates_recent_and_all
 from amazon.services.buybox_stats_service import get_buybox_overview
 from amazon.services.foep_service import get_foep_overview, start_foep_fetch
@@ -823,8 +824,9 @@ def get_category_fee():
 # 決済の実績（商品タイプごとの実際の手数料率）。表の数字を書き換えても元の値がわかるように横に出す。
 # Amazon の手数料率は変わるので、直近 CATEGORY_FEE_RECENT_DAYS 日の決済だけで集計する。
 # その期間に決済が無い商品タイプは全期間の値で、stale=True（画面で「古い」と出す）。
-# suggested_fee_rate は表に入れる率の候補（AU は ÷1.21。category_fee.suggest_fee_rate）。
-# 分析タブ「手数料率」は全期間のまま（get_category_fee_rates）
+# 画面に出す率は Amazon の手数料表と同じ基準に直す（category_fee.to_setting_basis。AU は裏で ÷1.21）。
+# 実際に引かれた率は raw_rate（マウスを乗せたときだけ出す）。last_rate は最後に決済された注文の率。
+# 分析タブ「手数料率」は全期間・実際に引かれた率のまま（get_category_fee_rates）
 CATEGORY_FEE_RECENT_DAYS = 90
 
 
@@ -835,22 +837,23 @@ def _category_fee_actuals(user_id, country_code):
     except Exception as e:
         print(f"[pricing/category_fee] actuals skipped: {e}")
         return {}
+    conv = lambda v: to_setting_basis(country_code, v)
     out = {}
     for stale, res in ((True, all_time), (False, recent)):  # 直近の値で上書き
         for r in res["rows"]:
             if r["market"] != country_code:
                 continue
             out[r["product_type"]] = {
-                "median": r["median"], "min": r["min"], "max": r["max"], "count": r["count"],
-                "last_date": r["last_date"], "stale": stale,
-                "suggested_fee_rate": suggest_fee_rate(country_code, r["median"]),
+                "rate": conv(r["median"]), "min": conv(r["min"]), "max": conv(r["max"]), "count": r["count"],
+                "raw_rate": r["median"],
+                "last_rate": conv(r.get("last_rate")), "last_date": r["last_date"], "stale": stale,
             }
     return out
 
 
 # 画面用の付け足し：決済の実績と、今の基本設定（Amazon Fee・Min Profit Margin）
-def _add_category_fee_extras(data, user_id, country_code):
-    data["actuals"] = _category_fee_actuals(user_id, country_code)
+def _add_category_fee_extras(data, user_id, country_code, actuals=None):
+    data["actuals"] = actuals if actuals is not None else _category_fee_actuals(user_id, country_code)
     try:
         base_rules = get_pricing_master_rule(user_id=user_id, country_code=country_code) or {}
     except Exception as e:
@@ -868,13 +871,27 @@ def update_category_fee():
     country_code = (body.get("country_code") or "").upper()
     if not user_id or not country_code or country_code == "ALL":
         return jsonify({"status": "error", "message": "国を選んでください"}), 400
-    data = save_category_fee_settings(int(user_id), country_code, bool(body.get("enabled")), body.get("rows") or [],
-                                      gap_threshold=body.get("gap_threshold"))
-    _add_category_fee_extras(data, int(user_id), country_code)
+    actuals = _category_fee_actuals(int(user_id), country_code)
+    data = save_category_fee_settings(
+        int(user_id), country_code, body.get("rows") or [],
+        gap_threshold=body.get("gap_threshold"),
+        actuals={pt: {"rate": a["rate"], "count": a["count"]} for pt, a in actuals.items()},
+    )
+    _add_category_fee_extras(data, int(user_id), country_code, actuals)
     return jsonify({"status": "success", "data": data})
 
 
-# 試算：ON にしたら対象の出品が何件で、最低価格が何%変わるか（値段も DB も変えない）
+# 採用履歴（新しい順。見るだけ）
+@pricing_v2_bp.route("/pricing/category_fee/history", methods=["GET"])
+def get_category_fee_history_route():
+    user_id = session.get("user_id")
+    country_code = (request.args.get("country_code") or "").upper()
+    if not user_id or not country_code or country_code == "ALL":
+        return jsonify({"status": "error", "message": "国を選んでください"}), 400
+    return jsonify({"status": "success", "data": {"rows": get_category_fee_history(int(user_id), country_code)}})
+
+
+# 試算：表の行を使ったら対象の出品が何件で、最低価格が何%変わるか（適用の有無に関係なく全部の行。値段も DB も変えない）
 @pricing_v2_bp.route("/pricing/category_fee/simulate", methods=["POST"])
 def simulate_category_fee_route():
     user_id = session.get("user_id")
