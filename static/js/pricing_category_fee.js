@@ -103,6 +103,18 @@ document.addEventListener("DOMContentLoaded", () => {
       </tr>`;
   }
 
+  // 表を商品タイプの A→Z に並べ直す（読み込み時と「表に追加」のあと。入力中は動かさない。空の行は最後）
+  function sortRows() {
+    const key = (tr) => tr.querySelector(".cf-type").value.trim().toUpperCase();
+    [...tbody.querySelectorAll("tr")]
+      .sort((a, b) => {
+        const ka = key(a), kb = key(b);
+        if (!ka || !kb) return (ka ? 0 : 1) - (kb ? 0 : 1);
+        return ka < kb ? -1 : ka > kb ? 1 : 0;
+      })
+      .forEach(tr => tbody.appendChild(tr));
+  }
+
   function readRows() {
     return [...tbody.querySelectorAll("tr")].map(tr => ({
       product_type: tr.querySelector(".cf-type").value.trim().toUpperCase(),
@@ -119,6 +131,7 @@ document.addEventListener("DOMContentLoaded", () => {
     enabledEl.checked = !!data.enabled;
     gapEl.value = data.gap_threshold != null ? data.gap_threshold : 0.5;
     tbody.innerHTML = (data.rows || []).map(rowHtml).join("");
+    sortRows();
     simSummaryEl.textContent = "";
     updateMarks();
     if (candEl.style.display !== "none") renderCandidates();
@@ -212,6 +225,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }));
       added++;
     });
+    sortRows();
     updateMarks();
     renderCandidates();
     toast(`${added}件を表に追加しました（まだ保存されていません。確認して「この表を保存」を押してください）`, "success");
