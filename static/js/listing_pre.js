@@ -113,6 +113,7 @@ window.loadprelisting = async function (country_code) {
             const regionSeller = document.getElementById("preRegionSellerFilter")?.value || 'all';
             const excludeBooks = document.getElementById("preExcludeBooksFilter")?.checked ? '1' : '0';
             const emsNgOnly = document.getElementById("preEmsNgFilter")?.checked ? '1' : '0';
+            const catfeeOnly = document.getElementById("preCatfeeFilter")?.checked ? '1' : '0';
             const infoStatus = document.querySelector('input[name="preInfoStatus"]:checked')?.value || 'all';
             const keyword = document.querySelector('#preListingSearchInput')?.value || '';
             const reason = document.getElementById("preInactiveReason")?.value || 'all';
@@ -124,7 +125,7 @@ window.loadprelisting = async function (country_code) {
             //     window.prelistingLoadingをtrueに保つ（重複リクエスト防止）
             window.prelistingLoading = true;
 
-            fetch(`/listing/get_prelisting?user_id=${ZSSS_USER_ID}&country_code=${country_code}&sort=${sort}&brandgate=${brandgate}&brand_status=${brandStatus}&region_seller=${regionSeller}&exclude_books=${excludeBooks}&ems_ng_only=${emsNgOnly}&info_status=${infoStatus}&reason=${reason}&page=${page}&keyword=${encodeURIComponent(keyword)}`)
+            fetch(`/listing/get_prelisting?user_id=${ZSSS_USER_ID}&country_code=${country_code}&sort=${sort}&brandgate=${brandgate}&brand_status=${brandStatus}&region_seller=${regionSeller}&exclude_books=${excludeBooks}&ems_ng_only=${emsNgOnly}&catfee_only=${catfeeOnly}&info_status=${infoStatus}&reason=${reason}&page=${page}&keyword=${encodeURIComponent(keyword)}`)
             .then(res => res.json())
             .then(json => {
                 window.preGrandTotalCount = json.grand_total_count;
@@ -349,82 +350,7 @@ window.loadprelisting = async function (country_code) {
 
                     return `
                         <div class="listing-base">
-                            <div>
-                                <span style="display:inline-block; width:90px;">情報取得</span>
-                                ：<span class="disp-status">
-                                    <b style="color:${statusLabel === 'INACTIVE' ? '#e68b02' : '#3528a7'};">
-                                        ${statusLabel}
-                                    </b>
-                                </span>
-                            </div>
-
-                            <div>
-                                <span style="display:inline-block; width:90px;">仕入価格</span>
-                                ：<span class="disp-home-price">
-                                    ${
-                                        (() => {
-                                            const shipping = Number(row.home_shipping_amount || 0);
-                                            const price = Number(row.home_price || 0) - shipping;
-
-                                            if (!price) return "ー";
-
-                                            return shipping > 0
-                                                ? `${price.toLocaleString()}（${shipping.toLocaleString()}）`
-                                                : price.toLocaleString();
-                                        })()
-                                    }
-                                </span>
-                            </div>
-
-                            <div>
-                                <span style="display:inline-block; width:90px;">Min Price</span>
-                                ：<span class="disp-ht">
-                                    ${row.min_price ? Number(row.min_price).toLocaleString() : "ー"}
-                                </span>
-                            </div>         
-
-                            <div>
-                                <span style="display:inline-block; width:90px;">Max Price</span>
-                                ：<span class="disp-ht">
-                                    ${row.max_price ? Number(row.max_price).toLocaleString() : "ー"}
-                                </span>
-                            </div>  
-
-                            <div>
-                                <span style="display:inline-block; width:90px;">最安値</span>
-                                ：<span class="disp-ht">
-                                    ${row.raw_min_price ? Number(row.raw_min_price).toLocaleString() : "ー"}
-                                </span>
-                            </div>
-
-                            <div>
-                                <span style="display:inline-block; width:90px;">選択競合価格</span>
-                                ：<span class="disp-ht">
-                                    ${
-                                        (() => {
-                                            const price = Number(row.region_price || 0);
-                                            const shipping = Number(row.region_shipping_amount || 0);
-
-                                            if (!price) return "ー";
-
-                                            return shipping > 0
-                                                ? `${price.toLocaleString()}（${shipping.toLocaleString()}）`
-                                                : price.toLocaleString();
-                                        })()
-                                    }
-                                </span>
-                            </div>   
-
-                            <div>
-                                <span style="display:inline-block; width:90px;">利益率</span>
-                                ：<span class="disp-ht">
-                                    ${
-                                        row.profit_rate != null
-                                            ? row.profit_rate + "%"
-                                            : "ー"
-                                    }
-                                </span>
-                            </div>
+                            ${window.renderListingInfoGrid(row)}
                         </div>
                     `;
                 }

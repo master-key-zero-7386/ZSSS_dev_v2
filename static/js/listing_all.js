@@ -81,6 +81,7 @@ window.loadalllisting = async function(country_code) {
                     const excludeBooks = document.getElementById("allExcludeBooksFilter")?.checked ? '1' : '0';
                     const overrideFilter = document.getElementById("allOverrideFilter")?.value || 'all';
                     const emsNgOnly = document.getElementById("allEmsNgFilter")?.checked ? '1' : '0';
+                    const catfeeOnly = document.getElementById("allCatfeeFilter")?.checked ? '1' : '0';
                     const lengthCmValue = document.getElementById("allLengthCmValue")?.value || '';
                     const lengthCmOp = document.getElementById("allLengthCmOp")?.value || 'gte';
                     const infoStatus = document.querySelector('input[name="allInfoStatus"]:checked')?.value || 'all';
@@ -94,7 +95,7 @@ window.loadalllisting = async function(country_code) {
                     //     window.alllistingLoadingをtrueに保つ（重複リクエスト防止）
                     window.alllistingLoading = true;
 
-                    fetch(`/listing/get_alllisting?user_id=${ZSSS_USER_ID}&country_code=${country_code}&sort=${sort}&brandgate=${brandgate}&region_seller=${regionSeller}&exclude_books=${excludeBooks}&override_filter=${overrideFilter}&ems_ng_only=${emsNgOnly}&length_cm_value=${encodeURIComponent(lengthCmValue)}&length_cm_op=${lengthCmOp}&info_status=${infoStatus}&reason=${reason}&page=${page}&keyword=${encodeURIComponent(keyword)}`)
+                    fetch(`/listing/get_alllisting?user_id=${ZSSS_USER_ID}&country_code=${country_code}&sort=${sort}&brandgate=${brandgate}&region_seller=${regionSeller}&exclude_books=${excludeBooks}&override_filter=${overrideFilter}&ems_ng_only=${emsNgOnly}&catfee_only=${catfeeOnly}&length_cm_value=${encodeURIComponent(lengthCmValue)}&length_cm_op=${lengthCmOp}&info_status=${infoStatus}&reason=${reason}&page=${page}&keyword=${encodeURIComponent(keyword)}`)
                         .then(res => {
 
                             return res.json();
@@ -317,91 +318,7 @@ window.loadalllisting = async function(country_code) {
                                     <!-- 出品戦略サマリー（通常表示） -->
                                     <!-- ============================= -->
                                     <div class="listing-strategy-summary">
-                                            <div style="display:flex; align-items:center; gap:8px; margin-bottom:4px;">
-                                                <div>
-                                                    <span style="display:inline-block; width:90px;">情報取得</span>
-                                                    ：<span class="disp-status">
-                                                        <b style="color:${statusLabel === 'INACTIVE' ? '#e68b02' : '#3528a7'};">
-                                                            ${statusLabel}
-                                                        </b>
-                                                    </span>
-                                                </div>
-
-                                                <!-- 時期搭載機能 現時点でバグのため一旦停止
-                                                <button class="edit-btn" title="出品戦略を編集"
-                                                    style="background:none; border:none; cursor:pointer;">
-                                                    <i class="fa fa-pencil"></i>
-                                                </button>
-                                                -->
-                                            </div>
-
-                                            <div>
-                                                <span style="display:inline-block; width:90px;">仕入価格</span>
-                                                ：<span class="disp-home-price">
-                                                    ${
-                                                        (() => {
-                                                            const shipping = Number(row.home_shipping_amount || 0);
-                                                            const price = Number(row.home_price || 0) - shipping;
-
-                                                            if (!price) return "ー";
-
-                                                            return shipping > 0
-                                                                ? `${price.toLocaleString()}（${shipping.toLocaleString()}）`
-                                                                : price.toLocaleString();
-                                                        })()
-                                                    }
-                                                </span>
-                                            </div>
-
-                                            <div>
-                                                <span style="display:inline-block; width:90px;">Min Price</span>
-                                                ：<span class="disp-ht">
-                                                    ${row.min_price ? Number(row.min_price).toLocaleString() : "ー"}
-                                                </span>
-                                            </div>         
-                                            
-                                            <div>
-                                                <span style="display:inline-block; width:90px;">Max Price</span>
-                                                ：<span class="disp-ht">
-                                                    ${row.max_price ? Number(row.max_price).toLocaleString() : "ー"}
-                                                </span>
-                                            </div>  
-
-                                            <div>
-                                                <span style="display:inline-block; width:90px;">最安値</span>
-                                                ：<span class="disp-ht">
-                                                    ${row.raw_min_price ? Number(row.raw_min_price).toLocaleString() : "ー"}
-                                                </span>
-                                            </div>                                            
-
-                                            <div>
-                                                <span style="display:inline-block; width:90px;">選択競合価格</span>
-                                                ：<span class="disp-ht">
-                                                    ${
-                                                        (() => {
-                                                            const price = Number(row.region_price || 0);
-                                                            const shipping = Number(row.region_shipping_amount || 0);
-
-                                                            if (!price) return "ー";
-
-                                                            return shipping > 0
-                                                                ? `${price.toLocaleString()}（${shipping.toLocaleString()}）`
-                                                                : price.toLocaleString();
-                                                        })()
-                                                    }
-                                                </span>
-                                            </div>
-
-                                            <div>
-                                                <span style="display:inline-block; width:90px;">利益率</span>
-                                                ：<span class="disp-ht">
-                                                    ${
-                                                        row.profit_rate != null
-                                                            ? row.profit_rate + "%"
-                                                            : "ー"
-                                                    }
-                                                </span>
-                                            </div>
+                                            ${window.renderListingInfoGrid(row)}
                                         </div>
                                         
                                     <!-- =============================== -->

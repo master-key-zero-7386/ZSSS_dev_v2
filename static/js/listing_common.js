@@ -977,6 +977,9 @@ document.addEventListener("DOMContentLoaded", () => {
             const emsNgEl = document.getElementById("preEmsNgFilter");
             if (emsNgEl) emsNgEl.checked = false;
 
+            const catfeeEl = document.getElementById("preCatfeeFilter");
+            if (catfeeEl) catfeeEl.checked = false;
+
             const infoAll = document.querySelector('input[name="preInfoStatus"][value="all"]');
             if (infoAll) infoAll.checked = true;
 
@@ -1116,6 +1119,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
             const emsNgEl = document.getElementById("allEmsNgFilter");
             if (emsNgEl) emsNgEl.checked = false;
+
+            const catfeeEl = document.getElementById("allCatfeeFilter");
+            if (catfeeEl) catfeeEl.checked = false;
 
             const lengthCmValueEl = document.getElementById("allLengthCmValue");
             if (lengthCmValueEl) lengthCmValueEl.value = "";
@@ -1346,6 +1352,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const regionSeller = document.getElementById("preRegionSellerFilter")?.value || "all";
         const excludeBooks = document.getElementById("preExcludeBooksFilter")?.checked || false;
         const emsNgOnly = document.getElementById("preEmsNgFilter")?.checked || false;
+        const catfeeOnly = document.getElementById("preCatfeeFilter")?.checked || false;
         const infoStatus = document.querySelector('input[name="preInfoStatus"]:checked')?.value || "all";
         const keyword = document.querySelector('#preListingSearchInput')?.value?.trim() || "";
         const reason = document.getElementById("preInactiveReason")?.value || "all";
@@ -1357,10 +1364,11 @@ document.addEventListener("DOMContentLoaded", () => {
             regionSeller !== "all" ||
             excludeBooks ||
             emsNgOnly ||
+            catfeeOnly ||
             infoStatus !== "all" ||
             reason !== "all";
 
-        return { brandgate, brandStatus, regionSeller, excludeBooks, emsNgOnly, infoStatus, keyword, reason, hasFilter };
+        return { brandgate, brandStatus, regionSeller, excludeBooks, emsNgOnly, catfeeOnly, infoStatus, keyword, reason, hasFilter };
     };
 
     window.updatePreDeleteAllFilteredState = function () {
@@ -1432,6 +1440,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const regionSeller = document.getElementById("preRegionSellerFilter")?.value || 'all';
             const excludeBooks = document.getElementById("preExcludeBooksFilter")?.checked || false;
             const emsNgOnly = document.getElementById("preEmsNgFilter")?.checked || false;
+            const catfeeOnly = document.getElementById("preCatfeeFilter")?.checked || false;
             const infoStatus = document.querySelector('input[name="preInfoStatus"]:checked')?.value || 'all';
             const keyword = document.querySelector('#preListingSearchInput')?.value || '';
             const reason = document.getElementById("preInactiveReason")?.value || 'all';
@@ -1450,6 +1459,7 @@ document.addEventListener("DOMContentLoaded", () => {
                         region_seller: regionSeller,
                         exclude_books: excludeBooks,
                         ems_ng_only: emsNgOnly,
+                        catfee_only: catfeeOnly,
                         info_status: infoStatus,
                         keyword,
                         reason
@@ -2082,3 +2092,51 @@ function hideRowOverlay(table, asin) {
     if (overlay) overlay.remove();
 }
 }
+
+// --- ▼ SECTION 16: Pre/ALL 共通「出品情報」欄（2列） ▼ ---
+// 左＝自分の側（情報取得・仕入価格・利益率・カテゴリー別手数料率の札）、右＝出品先の価格（Min・Max・最安値・選択競合）。
+// 見出しの幅を列ごとに固定して「：」の位置をそろえる。項目を足すときは内容に合う方の列へ。
+// 札「カテ 12%」はカテゴリー別手数料率が使われた商品だけ（listed_items.catfee_*。基本設定のままなら何も出さない）。
+window.renderListingInfoGrid = function (row) {
+    const statusLabel = row.information_status || "ー";
+    const num = (v) => (v ? Number(v).toLocaleString() : "ー");
+    const withShipping = (priceRaw, shippingRaw, subtractShipping) => {
+        const shipping = Number(shippingRaw || 0);
+        const price = Number(priceRaw || 0) - (subtractShipping ? shipping : 0);
+        if (!price) return "ー";
+        return shipping > 0 ? `${price.toLocaleString()}（${shipping.toLocaleString()}）` : price.toLocaleString();
+    };
+    const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+    const hasCatfee = !!row.catfee_product_type;
+    const fee = row.catfee_fee_rate != null ? Number(row.catfee_fee_rate) : null;
+    const minp = row.catfee_min_profit_rate != null ? Number(row.catfee_min_profit_rate) : null;
+    const catfeeTip = hasCatfee
+        ? `${row.catfee_product_type}：手数料 ${fee != null ? fee + "%" : "ー"} / 最低利益率 ${minp != null ? minp + "%" : "ー"}`
+        : "";
+    const tipAttr = hasCatfee ? ` title="${esc(catfeeTip)}"` : "";
+
+    const line = (label, value, width, attrs, style) =>
+        `<div style="white-space:nowrap;${style || ""}"${attrs || ""}><span style="display:inline-block; width:${width};">${label}</span>：${value}</div>`;
+
+    const L = "4.6em";   // 左の列の見出し幅（「情報取得」「仕入価格」）
+    const R = "4.6em";   // 右の列の見出し幅（「選択競合」）
+
+    return `
+        <div class="listing-info-grid" style="display:flex; gap:16px; align-items:flex-start;">
+            <div class="listing-info-left" style="min-width:12em;">
+                ${line("情報取得", `<span class="disp-status"><b style="color:${statusLabel === 'INACTIVE' ? '#e68b02' : '#3528a7'};">${esc(statusLabel)}</b></span>`, L)}
+                ${line("仕入価格", `<span class="disp-home-price">${withShipping(row.home_price, row.home_shipping_amount, true)}</span>`, L)}
+                ${line("利益率", `<span>${row.profit_rate != null ? row.profit_rate + "%" : "ー"}</span>`, L, tipAttr, hasCatfee ? " cursor:help;" : "")}
+                ${hasCatfee ? `<div style="margin-top:2px;"><span class="catfee-badge"${tipAttr}
+                    style="display:inline-block; padding:0 6px; font-size:11px; font-weight:600; line-height:16px; border-radius:8px;
+                           background:#fff3e0; color:#e65100; border:1px solid #ffb74d; cursor:help;">カテ ${fee != null ? fee + "%" : ""}</span></div>` : ""}
+            </div>
+            <div class="listing-info-right">
+                ${line("Min", `<span>${num(row.min_price)}</span>`, R)}
+                ${line("Max", `<span>${num(row.max_price)}</span>`, R)}
+                ${line("最安値", `<span>${num(row.raw_min_price)}</span>`, R)}
+                ${line("選択競合", `<span>${withShipping(row.region_price, row.region_shipping_amount, false)}</span>`, R)}
+            </div>
+        </div>`;
+};

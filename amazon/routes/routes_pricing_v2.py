@@ -1725,6 +1725,11 @@ def update_listing_price(*, user_id: int, asin: str, country_code: str, force_qu
             pass
                
     # === -12: DB更新 ===
+    # カテゴリー別手数料率が使われたときだけ、使った率と商品タイプを残す（Pre/ALL の札・絞り込み用。基本設定なら NULL）
+    catfee_type = rules.get("category_fee_product_type")
+    catfee_fee = rules.get("amazon_fee_rate") if catfee_type else None
+    catfee_min = rules.get("min_profit_rate") if catfee_type else None
+
     conn = get_conn(listed_db)
 
     try:
@@ -1736,6 +1741,9 @@ def update_listing_price(*, user_id: int, asin: str, country_code: str, force_qu
                 information_status = %s,
                 inactive_reason = %s,
                 raw_min_price = %s,
+                catfee_product_type = %s,
+                catfee_fee_rate = %s,
+                catfee_min_profit_rate = %s,
                 updated_at = %s
             WHERE user_id = %s
             AND asin = %s
@@ -1746,6 +1754,9 @@ def update_listing_price(*, user_id: int, asin: str, country_code: str, force_qu
             status_value,
             inactive_reason,
             raw_min_price,
+            catfee_type,
+            catfee_fee,
+            catfee_min,
             datetime.utcnow().isoformat(),
             user_id,
             asin,

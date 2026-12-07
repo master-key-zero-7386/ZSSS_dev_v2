@@ -306,6 +306,10 @@ LISTED_ITEMS_COLUMNS = {
     "home_price": "REAL",                           # HOME仕入価格
     "region_price": "REAL",                         # REGION価格
     "raw_min_price": "REAL",                        # 最安競合価格
+    # カテゴリー別手数料率が使われたときだけ入る（基本設定のままなら NULL）。Pre/ALL の札「カテ 12%」と絞り込み用
+    "catfee_product_type": "TEXT",
+    "catfee_fee_rate": "REAL",
+    "catfee_min_profit_rate": "REAL",
     "override_price": "REAL",                       # 出品価格 手動変更用 
     "final_price": "REAL",                          # 最終出品価格
     "profit_rate": "REAL",                          # 利益率

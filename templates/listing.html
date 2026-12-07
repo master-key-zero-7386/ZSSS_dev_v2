@@ -175,7 +175,8 @@
 
 /* 本除外・EMS不可チェックボックス（.search-bar input の幅500px指定を打ち消す） */
 #preExcludeBooksFilter, #allExcludeBooksFilter,
-#preEmsNgFilter, #allEmsNgFilter {
+#preEmsNgFilter, #allEmsNgFilter,
+#preCatfeeFilter, #allCatfeeFilter {
     width: auto;
     padding: 0;
 }
@@ -371,6 +372,10 @@
             <input type="checkbox" id="preEmsNgFilter" data-lw="1"> サイズ制限NGのみ
         </label>
 
+        <label style="display:inline-flex; align-items:center; gap:4px;" title="カテゴリー別手数料率（Pricing設定）の率で計算されている商品だけ">
+            <input type="checkbox" id="preCatfeeFilter" data-lw="1"> カテゴリー別手数料率のみ
+        </label>
+
         <button id="preListingSearchBtn" class="zsss-control">検　索</button>
         <button id="preFilterResetBtn" class="zsss-control" type="button">絞込リセット</button>
 
@@ -525,6 +530,10 @@
 
         <label style="display:inline-flex; align-items:center; gap:4px;">
             <input type="checkbox" id="allEmsNgFilter"> サイズ制限NGのみ
+        </label>
+
+        <label style="display:inline-flex; align-items:center; gap:4px;" title="カテゴリー別手数料率（Pricing設定）の率で計算されている商品だけ">
+            <input type="checkbox" id="allCatfeeFilter"> カテゴリー別手数料率のみ
         </label>
 
         <label style="display:inline-flex; align-items:center; gap:4px;">

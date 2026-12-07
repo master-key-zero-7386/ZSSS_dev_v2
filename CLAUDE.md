@@ -149,6 +149,12 @@ override_seller, admin/admin_market, api_raw_check, shipping, pricing_v2).
   overwrite existing rows. カート取得状況 counts Buy Box share of LIVE listings from `pricing_cache.region_offers_json`
   (no SP-API calls); `background/buybox/buybox_loop.py` records it once a day (JST) into `buybox_daily_stats`
   (`category_fee_enabled` there now means "any row applied").
+  `update_listing_price` saves the rate it actually used into `listed_items.catfee_product_type / catfee_fee_rate /
+  catfee_min_profit_rate` only when a category row was applied (NULL = 基本設定). Pre/ALL show an orange 「カテ 12%」 badge
+  under 利益率 (hover: type, fee, min profit) and have a 「カテゴリー別手数料率のみ」 filter (`catfee_only`; Pre's
+  filter-scoped bulk delete passes it too). The 出品情報 block is two columns via `window.renderListingInfoGrid`
+  (`listing_common.js`): left = own side, right = region prices; label widths are fixed per column so the 「：」 line up
+  — keep that when adding rows.
 - **カートを取れる価格（FOEP）** (`services/foep_service.py`, `adapters/foep_batch.py`, `static/js/foep_stats.js`, in
   カート取得状況). Analysis only — never feeds pricing (2026-12-05 ユーザー決定: まず取得して分析). On a button press only,
   a background thread fetches `getFeaturedOfferExpectedPriceBatch` for every LIVE SKU, 40 per call, 31s apart (Amazon
