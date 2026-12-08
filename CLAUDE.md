@@ -71,6 +71,11 @@ override_seller, admin/admin_market, api_raw_check, shipping, pricing_v2).
   在庫0 OFF) — only when 出品数 is saved or turned OFF (`force_quantity`). ALL-Listing override routes
   must scope UPDATEs by `region_marketplace_id` (`_resolve_region_marketplace_id`), since
   `listed_items` holds every marketplace in one table.
+- **仕入価格が変わったら出品価格をすぐ計算し直す** (`update_home_pricing` → `changed_region_marketplace_ids`,
+  `ttl_loop._recalc_listing_after_home_change`). HOME Pricing used to only rewrite `home_price`; the listing price was
+  recalculated only at the next REGION Pricing TTL (1–2 days later), so items whose JP price rose sold at a loss
+  (2026-12-08 AU: 1,340 LIVE items would have been red). The recalculation uses the stored REGION offers (no extra
+  pricing API calls). `scripts/recalc_listing_prices.py <CC> [--check]` re-prices every LIVE item once by hand.
 - **重量区分 (`override_weight_class`) is per ASIN, not per marketplace.** Billable weight is the same
   wherever an item sells, so `update_shipping_override` writes every `listed_items` row of that ASIN and
   re-prices each country; CSV import copies an existing value to new rows of the same ASIN. (AU on ATLAS

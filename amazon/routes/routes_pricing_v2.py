@@ -315,6 +315,23 @@ def update_home_pricing(*, user_id: int, asin: str, country_code: str, prefetche
         if rules.get("consider_points") == 1:
             home_price -= points
 
+        # --- 仕入価格が変わったか（変わった国の出品価格を TTL がその場で計算し直すため） ---
+        # HOME の更新は ASIN 単位で全リージョン共通なので、行ごとの旧値と比べる
+        conn = get_conn(listed_db)
+        try:
+            cur = conn.cursor()
+            cur.execute("""
+                SELECT DISTINCT region_marketplace_id
+                FROM listed_items
+                WHERE user_id = %s
+                AND asin = %s
+                AND region_marketplace_id IS NOT NULL
+                AND (home_price IS NULL OR ABS(home_price - %s) >= 1)
+            """, (user_id, asin, home_price))
+            changed_region_marketplace_ids = [r["region_marketplace_id"] for r in cur.fetchall()]
+        finally:
+            conn.close()
+
         updater.update_home_from_pricing_normalized(
             listed_db=listed_db,
             user_id=user_id,
@@ -414,6 +431,8 @@ def update_home_pricing(*, user_id: int, asin: str, country_code: str, prefetche
         "source": result.get("source"),
         "debug": result_select,
         "offers": raw.get("payload", {}).get("Offers", []),
+        # 仕入価格が変わった出品先（region_marketplace_id）。TTL はこの国の出品価格をすぐ計算し直す
+        "changed_region_marketplace_ids": changed_region_marketplace_ids,
     }
 
 # --- ▼ SECTION 03: 手動最新取得（From：listing_all.js） ▼ ---

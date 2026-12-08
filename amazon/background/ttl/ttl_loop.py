@@ -698,6 +698,30 @@ def _run_catalog_batches(rows, scope):
                 )
 
 # --- ▼ SECTION 05: TTL実行受け口 ▼ ---
+def _recalc_listing_after_home_change(*, user_id, asin, region_marketplace_ids):
+    """HOME Pricing で仕入価格が変わった出品先ごとに update_listing_price を回す。
+    1か国の失敗で他の国を止めない。"""
+    conn = get_conn("a_marketplaces.db")
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT marketplace_id, country_code
+            FROM marketplaces
+            WHERE user_id = %s
+            AND marketplace_id = ANY(%s)
+            AND COALESCE(home_flag, 0) <> 1
+        """, (user_id, list(region_marketplace_ids)))
+        targets = [(r["marketplace_id"], r["country_code"]) for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+    for mid, cc in targets:
+        try:
+            update_listing_price(user_id=user_id, asin=asin, country_code=cc)
+        except Exception as e:
+            print(f"[TTL][HOME_PRICE_CHANGED] recalc error asin={asin} country={cc}: {e}", flush=True)
+
+
 def dispatch_ttl_execution(targets, record, country_code, sleep_after=True):
     # record["prefetched_raw"]: 価格のまとめ取りで取得済みの結果（あれば API は呼ばない）
     # sleep_after=False: まとめ取り側で間隔を守るので、1件ごとの sleep をしない
@@ -767,6 +791,17 @@ def dispatch_ttl_execution(targets, record, country_code, sleep_after=True):
                         user_id=record["user_id"],
                         asin=record["asin"],
                         country_code=country_code,
+                    )
+
+                # ★追加: 仕入価格が変わったら、その出品先の出品価格をすぐ計算し直す。
+                #        以前は REGION Pricing の TTL（1〜2日後）まで古い仕入価格の値段のまま
+                #        出品が続き、JP が値上がりした商品が赤字で売れていた（2026-12-08 AU）。
+                #        保存済みの REGION の価格情報で計算するので、価格取得の API は増えない。
+                elif isinstance(home_res, dict) and home_res.get("changed_region_marketplace_ids"):
+                    _recalc_listing_after_home_change(
+                        user_id=record["user_id"],
+                        asin=record["asin"],
+                        region_marketplace_ids=home_res["changed_region_marketplace_ids"],
                     )
 
             # --- REGION / CATALOG ---
