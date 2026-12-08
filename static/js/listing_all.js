@@ -609,6 +609,7 @@ window.loadalllisting = async function(country_code) {
                 $("#alllistingtable").off("click", ".delete-btn");
                 window.attachRefreshButtons("#alllistingtable"); 
                 window.attachDeleteButtons("#alllistingtable");
+                window.attachBlacklistButtons("#alllistingtable");
             }
         });
     } 

@@ -455,6 +455,94 @@ window.attachDeleteButtons = function (tableSelector) {
     });
 };
 
+// --- ▼ SECTION 03-B: ブラックリスト追加ボタン「BL」（pre / all 共通） ▼ ---
+// 今選んでいるマーケットに ASIN だけを登録する（メモは空白でも可）。
+// 登録後の反映（INACTIVE・出品中なら取り下げ）はブラックリスト画面と同じ /blacklist/add が行う。
+// 解除はブラックリスト画面で行う。
+window.attachBlacklistButtons = function (tableSelector) {
+    const currentTab = tableSelector.includes("all") ? "all" : "pre";
+    const country_code = document.getElementById("globalRegion")?.value;
+    if (!country_code) return;
+
+    const table = $.fn.DataTable.isDataTable(tableSelector) ? $(tableSelector).DataTable() : null;
+
+    document.querySelectorAll(`${tableSelector} tbody tr`).forEach(row => {
+        if (row.querySelector(".dataTables_empty")) return;
+
+        const asinCell = row.querySelector("strong.asin-cell");
+        const asin = asinCell ? asinCell.textContent.trim() : "";
+        if (!asin) return;
+
+        let actionCell = row.querySelector("td.col-action");
+        if (!actionCell) {
+            actionCell = document.createElement("td");
+            actionCell.className = "col-action";
+            row.insertBefore(actionCell, row.children[1] || null);
+        }
+
+        let wrap = actionCell.querySelector(".listing-action-wrap");
+        if (!wrap) {
+            wrap = document.createElement("div");
+            wrap.className = "listing-action-wrap";
+            actionCell.appendChild(wrap);
+        }
+
+        if (wrap.querySelector(".blacklist-add-btn")) return;
+
+        const rowData = table ? table.row(row).data() : null;
+        const alreadyBlack = !!(rowData && rowData.is_black_asin);
+
+        const blBtn = document.createElement("button");
+        blBtn.type = "button";
+        blBtn.className = "blacklist-add-btn";
+        blBtn.textContent = "BL";
+        blBtn.disabled = alreadyBlack;
+        blBtn.title = alreadyBlack ? "ブラックリストに登録済み" : "この ASIN をブラックリストに追加";
+
+        blBtn.addEventListener("click", async () => {
+            const cc = country_code.toUpperCase();
+            const note = window.prompt(`${asin} を ${cc} のブラックリストに追加します。\nメモ（空白でも可）`, "");
+            if (note === null) return;   // キャンセル
+
+            blBtn.disabled = true;
+            blBtn.textContent = "登録中...";
+            let ok = false;
+            try {
+                const res = await fetch("/blacklist/add", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ country_code, target: "asin", main: asin, note: note.trim() })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok && data.status === "ok") {
+                    ok = true;
+                    window.showToast?.(`${asin} をブラックリストに追加しました`, "success");
+                    if (currentTab === "all") {
+                        window.saveAllListingPage();
+                        window.loadalllisting(country_code, document.querySelector('input[name="allInfoStatus"]:checked')?.value || 'all');
+                    } else {
+                        window.savePreListingPage();
+                        window.loadprelisting(country_code);
+                    }
+                } else {
+                    window.showToast?.(data.message || `ブラックリスト追加に失敗しました（${res.status}）`, "error");
+                }
+            } catch (err) {
+                console.error("blacklist add error:", err);
+                window.showToast?.("通信エラーが発生しました", "error");
+            } finally {
+                blBtn.textContent = "BL";
+                blBtn.disabled = ok;
+            }
+        });
+
+        // ゴミ箱のすぐ上に置く（ゴミ箱がまだ無ければ末尾）
+        const del = wrap.querySelector(".delete-btn");
+        if (del) wrap.insertBefore(blBtn, del);
+        else wrap.appendChild(blBtn);
+    });
+};
+
 // --- ▼ SECTION 04: 全選択 / 全解除（行チェックボックス） ▼ ---
 window.setupRowSelectionHandlers = function () {
     const pairs = [

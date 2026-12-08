@@ -534,6 +534,7 @@ window.loadprelisting = async function (country_code) {
             window.attachRefreshButtons("#prelistingtable");
             window.attachRegisterButtons("#prelistingtable");
             window.attachDeleteButtons("#prelistingtable");
+            window.attachBlacklistButtons("#prelistingtable");
         }
 
         // --- 絞り込み状態が変わるたび「該当ASIN全一括削除」の選択可否を再判定 ---
@@ -548,6 +549,7 @@ window.loadprelisting = async function (country_code) {
         window.attachRefreshButtons("#prelistingtable");
         window.attachRegisterButtons("#prelistingtable");
         window.attachDeleteButtons("#prelistingtable");
+        window.attachBlacklistButtons("#prelistingtable");
     }
 
     // --- window.prelistingLoading は ajax() 内のfetch完了時（.finally）で解除する ---
