@@ -300,6 +300,23 @@ override_seller, admin/admin_market, api_raw_check, shipping, pricing_v2).
   フォルダを見れば迷わず区別できるようにした。登録に使った正確なコマンドは、このファイルの
   git履歴（2026-11-09前後のコミット）か、このバックアップを最初に設定したセッションの会話を参照。
 
+### 本番DBを読み取り専用で見る（開発PC → 運用PC2台）
+
+Dev PCs can query the two production DBs (ZSSS operating PC and the ATLAS machine) **read-only**, for checks
+like "is pricing still running", "when did errors start", "are IDs consistent across countries".
+- Network: Tailscale (both `*_RO_HOST` values are Tailscale 100.x addresses). The dev PC must be logged in.
+- `.env` (gitignored) holds 10 extra lines: `ZSSS_RO_HOST/PORT/USER/DATABASE/PASSWORD` and the same with `ATLAS_RO_`.
+  These are read-only DB users. When setting up another PC, **append** these 10 lines to that PC's own `.env`
+  (don't overwrite it — `PG_*` there is that PC's dev DB). Carry them by USB, never via chat/email.
+- Scripts live in `.claude/prod_ro/` (gitignored as a whole; copy the folder by USB). `prod_env.use_prod("ZSSS"|"ATLAS")`
+  swaps `PG_*` to the RO credentials and forces `default_transaction_read_only=on`; call it **before** importing
+  `amazon.*`. `stub_orbit_writes()` neutralises ORBIT's est_* write-back when replaying services.
+  `REPO` is hard-coded to `C:\zsss\zsss_web`. The folder also holds exported sales/order `.json` files — treat as private.
+- Run with the venv python (`C:\zsss\python_env\venv\Scripts\python.exe`); system python lacks `dotenv`.
+  Quick health check: `.claude\prod_ro\ttl_lag.py ATLAS` (pricing cycle lag).
+- Never print secrets (client_secret, refresh_token) from these checks — compare by md5 prefix.
+- 2026-12-09: copied to the user's laptop as well.
+
 ## Environment
 
 `.env` (gitignored) configures: `PG_HOST`/`PG_PORT`/`PG_USER`/`PG_PASSWORD`/`PG_DATABASE`,
