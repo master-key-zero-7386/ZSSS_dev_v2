@@ -23,6 +23,7 @@ from amazon.background.common.background_common import (
 )
 from amazon.routes.routes_pricing_v2 import update_listing_price
 from amazon.db import get_conn
+from amazon.core.stopped_users import get_stopped_user_ids
 from amazon.guard.guard_429 import is_blocked
 
 
@@ -251,6 +252,7 @@ def load_catalog_ttl_targets(db_dir: str):
                     AND li.override_price IS NULL
                     AND li.override_stock_zero IS NULL
                     AND NOT (li.status = 'pre' AND li.first_try_count > 0)
+                    AND li.user_id <> ALL(%s::int[])   -- 無効にしたアカウントは外す（LIMIT より前）
                     AND (
                         li.h_catalog_ttl_at IS NULL
                         OR CAST(li.h_catalog_ttl_at AS timestamp) <
@@ -266,7 +268,7 @@ def load_catalog_ttl_targets(db_dir: str):
                         END,
                         li.h_catalog_ttl_at
                     LIMIT %s
-                """, (ttl_limit_home_pricing,))
+                """, (get_stopped_user_ids(), ttl_limit_home_pricing))
 
                 listed_rows = cur_li.fetchall()
                 print("[HOME_CAT_Target count]", len(listed_rows), flush=True) # TTL対象数カウント
@@ -326,6 +328,7 @@ def load_catalog_ttl_targets(db_dir: str):
                     AND li.override_price IS NULL
                     AND li.override_stock_zero IS NULL
                     AND NOT (li.status = 'pre' AND li.first_try_count > 0)
+                    AND li.user_id <> ALL(%s::int[])   -- 無効にしたアカウントは外す（LIMIT より前）
                     AND (
                         li.r_catalog_ttl_at IS NULL
                         OR CAST(li.r_catalog_ttl_at AS timestamp) <
@@ -341,7 +344,7 @@ def load_catalog_ttl_targets(db_dir: str):
                         END,
                         li.r_catalog_ttl_at
                     LIMIT %s
-                """, (ttl_limit_home_pricing,))
+                """, (get_stopped_user_ids(), ttl_limit_home_pricing))
 
                 listed_rows = cur_li.fetchall()
                 print("[REGION_CAT_Target count]", len(listed_rows), flush=True) # TTL対象数カウント
@@ -417,6 +420,7 @@ def load_pricing_ttl_targets(db_dir: str):
                     AND li.override_price IS NULL
                     AND li.override_stock_zero IS NULL
                     AND NOT (li.status = 'pre' AND li.first_try_count > 0)
+                    AND li.user_id <> ALL(%s::int[])   -- 無効にしたアカウントは外す（LIMIT より前）
                     AND (
                         li.h_pricing_ttl_at IS NULL
                         OR CAST(li.h_pricing_ttl_at AS timestamp) <
@@ -432,7 +436,7 @@ def load_pricing_ttl_targets(db_dir: str):
                         END,
                         li.h_pricing_ttl_at
                     LIMIT %s
-                """, (ttl_limit_home_pricing,))
+                """, (get_stopped_user_ids(), ttl_limit_home_pricing))
 
                 listed_rows = cur_li.fetchall()
                 print("[HOME_Pri_Target count]", len(listed_rows), flush=True) # TTL対象数カウント
@@ -491,6 +495,7 @@ def load_pricing_ttl_targets(db_dir: str):
                     AND li.override_price IS NULL
                     AND li.override_stock_zero IS NULL
                     AND NOT (li.status = 'pre' AND li.first_try_count > 0)
+                    AND li.user_id <> ALL(%s::int[])   -- 無効にしたアカウントは外す（LIMIT より前）
                     AND (
                         li.r_pricing_ttl_at IS NULL
                         OR CAST(li.r_pricing_ttl_at AS timestamp) <
@@ -506,7 +511,7 @@ def load_pricing_ttl_targets(db_dir: str):
                         END,
                         li.r_pricing_ttl_at
                     LIMIT %s
-                """, (ttl_limit_home_pricing,))
+                """, (get_stopped_user_ids(), ttl_limit_home_pricing))
 
                 listed_rows = cur_li.fetchall()
                 print("[REGION_Pri_Target count]", len(listed_rows), flush=True) # TTL対象数カウント

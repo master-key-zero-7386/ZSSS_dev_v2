@@ -10,6 +10,8 @@ cache/
 
 .env
 TEST/
+# 退会したアカウントのデータの書き出し（個人情報を含むので Git に入れない）
+backups/
 /data/
 /tool_trash/
 _upload/

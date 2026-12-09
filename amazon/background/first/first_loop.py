@@ -11,6 +11,7 @@ import time
 import datetime
 from datetime import timezone, timedelta
 from amazon.db import get_conn
+from amazon.core.stopped_users import get_stopped_user_ids
 
 from amazon.routes.routes_catalog_v2 import update_home_catalog, prefetch_catalog_batch
 from amazon.routes.routes_pricing_v2 import (update_home_pricing, update_region_pricing,
@@ -65,10 +66,11 @@ def run_first_loop(app, db_dir):
                             FROM listed_items
                             WHERE first_try_count > 0
                             AND ttl_stop_status IS NULL
+                            AND user_id <> ALL(%s::int[])   -- 無効にしたアカウントは外す（LIMIT より前）
                             GROUP BY user_id, asin, home_marketplace_id, region_marketplace_id, created_at
                             ORDER BY created_at ASC
                             LIMIT %s
-                        """, (MAX_FIRST_PER_CYCLE,))
+                        """, (get_stopped_user_ids(), MAX_FIRST_PER_CYCLE,))
                         rows = cur.fetchall()
 
                         columns = [desc[0] for desc in cur.description]

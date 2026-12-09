@@ -1,0 +1,56 @@
+<!-- 管理者 > ログインアカウント（static/js/login_accounts.js） -->
+<style>
+#la-wrap .la-note { color:#555; font-size:13px; line-height:1.6; margin:4px 0 12px; }
+#la-table { border-collapse:collapse; width:100%; font-size:13px; }
+#la-table th, #la-table td { border:1px solid #ddd; padding:6px 8px; text-align:left; vertical-align:middle; }
+#la-table th { background:#f5f7fa; }
+#la-table tr.la-disabled td { color:#999; background:#fafafa; }
+#la-table .la-badge { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; font-weight:600; }
+#la-table .la-admin { background:#e3f2fd; color:#1565c0; }
+#la-table .la-user { background:#eee; color:#555; }
+#la-table .la-on { background:#e8f5e9; color:#2e7d32; }
+#la-table .la-off { background:#ffebee; color:#c62828; }
+#la-table button { font-size:12px; padding:3px 8px; margin:1px 2px; }
+#la-table .la-danger { background:#c62828; color:#fff; border:1px solid #c62828; border-radius:3px; cursor:pointer; }
+#la-table .la-danger:disabled { background:#ccc; border-color:#ccc; cursor:not-allowed; }
+#la-table .la-job { font-size:12px; color:#555; margin-top:3px; }
+#la-form { border:1px solid #cfd8dc; border-radius:6px; padding:12px 14px; margin:12px 0; background:#fbfcfd; max-width:720px; }
+#la-form .la-row { display:flex; align-items:center; margin:6px 0; }
+#la-form .la-row > label:first-child { width:110px; font-weight:600; font-size:13px; }
+#la-form input[type=text], #la-form input[type=email], #la-form input[type=password] { width:320px; padding:4px 6px; }
+#la-form .la-countries label { display:inline-block; margin:2px 10px 2px 0; font-size:13px; }
+#la-form .la-countries .la-env { font-weight:600; }
+</style>
+
+<div id="la-wrap" class="card">
+  <h2>ログインアカウント</h2>
+  <div class="la-note">
+    この画面のアカウントでログインします。削除はできません（出品・注文などのデータがアカウントにひもづいているため）。使わないアカウントは「無効にする」で止めます。<br>
+    無効にすると、ログインできなくなり、そのアカウントの裏の処理（TTL など）もすぐ止まります。権限・使える国の変更は、そのアカウントが<b>次にログインした時から</b>効きます。<br>
+    無効にしたアカウントには「出品商品 Delete 実行」（Amazon から取り下げ）と「アカウント完全削除」（データを書き出してから全部消す）が出ます。
+  </div>
+  <button type="button" class="btn-blue" id="la-add-btn">＋ アカウントを追加</button>
+
+  <div id="la-form" style="display:none;">
+    <h3 id="la-form-title" style="margin:0 0 8px;">アカウントを追加</h3>
+    <div class="la-row"><label>メール</label><input type="email" id="la-email" autocomplete="off"></div>
+    <div class="la-row"><label>表示名</label><input type="text" id="la-name" autocomplete="off"></div>
+    <div class="la-row"><label>権限</label>
+      <label style="margin-right:14px;"><input type="radio" name="la-role" value="user" checked> 一般</label>
+      <label><input type="radio" name="la-role" value="admin"> 管理者</label>
+    </div>
+    <div class="la-row" style="align-items:flex-start;"><label>使える国</label><div class="la-countries" id="la-countries"></div></div>
+    <div class="la-row" id="la-pw-row"><label>パスワード</label><input type="password" id="la-pw" autocomplete="new-password" placeholder="8文字以上"></div>
+    <div class="la-row" style="margin-top:10px;"><label></label>
+      <button type="button" class="btn-blue" id="la-save-btn">保存</button>
+      <button type="button" class="btn-cancel" id="la-cancel-btn" style="margin-left:8px;">キャンセル</button>
+    </div>
+  </div>
+
+  <table id="la-table">
+    <thead><tr>
+      <th>No.</th><th>ID</th><th>メール</th><th>表示名</th><th>権限</th><th>使える国</th><th>状態</th><th>出品中</th><th>最終ログイン</th><th>操作</th>
+    </tr></thead>
+    <tbody><tr><td colspan="10">読み込み中...</td></tr></tbody>
+  </table>
+</div>

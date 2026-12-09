@@ -220,7 +220,17 @@ override_seller, admin/admin_market, api_raw_check, shipping, pricing_v2).
 ### Other top-level areas
 
 - `auth/routes_auth.py` — session-based login (`session["user_id"]`), guarded by a `login_required`
-  decorator; credentials are checked against the `a_user_login_accounts` table.
+  decorator; credentials are checked against the `a_user_login_accounts` table. Passwords are stored with werkzeug
+  `generate_password_hash`; old unsalted SHA-256 hashes still work and are replaced on the next login. ☰ メニュー
+  「パスワード変更」 for everyone; 管理者 > 「ログインアカウント」 (`static/js/login_accounts.js`) adds/edits/disables
+  accounts. You can't disable or demote yourself, and at least one active admin must remain. Role/country changes
+  apply from that account's next login. **Disabling also stops that user's background work at once**
+  (`amazon/core/stopped_users.get_stopped_user_ids`, filtered in SQL *before* LIMIT in TTL ×4, first_loop,
+  first_regioncheck, buybox, settlement — a read failure returns [] so nobody else is ever stopped). A disabled account
+  gets 「出品商品 Delete 実行」 and 「アカウント完全削除」 (`services/account_removal_service.py`): listings go to Amazon as a
+  delete feed and only SKUs whose feed was accepted are removed from the DB; purge writes every row to `backups/`
+  (gitignored), then deletes `WHERE user_id = <target>` from every table that has user_id in ONE REPEATABLE READ
+  transaction and rolls back if any other user's row count changed. Never loosen these guards.
 - `api_check/a_api_scan_allcheck.py` — ad hoc SP-API connectivity/permission check endpoint.
 - `tools/` — `dhl_routes.py` (DHL rate/label tooling), `pdf_routes.py`.
 - `static/`, `templates/` — plain Jinja2 + vanilla JS, no frontend build step. JS files generally

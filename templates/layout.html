@@ -265,6 +265,7 @@
             <button id="menu-btn" class="menubtn" title="メニュー">&#9776;</button>
             <div id="user-dropdown" class="menu" hidden>
                 <div class="menuitem" data-action="open-manual">マニュアル</div>
+                <div class="menuitem" data-action="change-password">パスワード変更</div>
             </div>
         </div>
 
@@ -360,6 +361,24 @@
 
     </main>
 
+    <!-- パスワード変更（☰ メニューから。static/js/login_accounts.js） -->
+    <div id="pw-change-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.35); z-index:3000; align-items:center; justify-content:center;">
+        <div style="background:#fff; border-radius:8px; padding:18px 22px; width:380px; box-shadow:0 6px 24px rgba(0,0,0,.25);">
+            <h3 style="margin:0 0 12px;">パスワード変更</h3>
+            <div style="margin:8px 0;"><div style="font-size:13px; font-weight:600;">今のパスワード</div>
+                <input type="password" id="pw-current" autocomplete="current-password" style="width:100%; padding:5px 6px;"></div>
+            <div style="margin:8px 0;"><div style="font-size:13px; font-weight:600;">新しいパスワード（8文字以上）</div>
+                <input type="password" id="pw-new" autocomplete="new-password" style="width:100%; padding:5px 6px;"></div>
+            <div style="margin:8px 0;"><div style="font-size:13px; font-weight:600;">新しいパスワード（確認）</div>
+                <input type="password" id="pw-new2" autocomplete="new-password" style="width:100%; padding:5px 6px;"></div>
+            <div id="pw-change-error" style="color:#c62828; font-size:13px; min-height:18px;"></div>
+            <div style="text-align:right; margin-top:8px;">
+                <button type="button" class="btn-cancel" id="pw-cancel-btn">キャンセル</button>
+                <button type="button" class="btn-blue" id="pw-save-btn" style="margin-left:8px;">変更する</button>
+            </div>
+        </div>
+    </div>
+
    <!--  ✅ トースト通知領域（全ページ共通） -->
     <div id="toast-container"></div>
 
@@ -380,6 +399,7 @@
     <script src="{{ url_for('static', filename='js/listing_all.js') }}"></script>
     <script src="{{ url_for('static', filename='js/main.js') }}"></script>
     <script src="{{ url_for('static', filename='js/doc_library.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/login_accounts.js') }}"></script>
     <script src="{{ url_for('static', filename='js/dashboard_sales_trend.js') }}"></script>
 
     <script>

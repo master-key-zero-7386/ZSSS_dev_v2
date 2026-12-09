@@ -253,16 +253,24 @@ def delete_listings_feed(user_id, country_code, marketplace_id, sku_list):
         "messages": messages
     }
 
+    # ★追加: 書類の作成に失敗していたら、ここで止める（中身の無いフィードを送らない）
+    if not feed_document_id or not upload_url:
+        raise RuntimeError(f"delete feed document not created: {doc}")
+
     # --- ▼ Feed Upload ▼ ---
     import requests
 
-    requests.put(
+    upload_res = requests.put(
         upload_url,
         data=json.dumps(feed_body),
         headers={
             "Content-Type": "application/json"
-        }
+        },
+        timeout=120,
     )
+    # ★追加: アップロード失敗を見逃すと、空のフィードが「送信成功」に見えてしまうため止める
+    if upload_res.status_code >= 300:
+        raise RuntimeError(f"delete feed upload failed: HTTP {upload_res.status_code}")
 
 
     # --- ▼ Feed Submit ▼ ---
@@ -276,7 +284,7 @@ def delete_listings_feed(user_id, country_code, marketplace_id, sku_list):
         }
     )
 
-    feed_id = feed_submit.get("feedId")
+    feed_id = feed_submit.get("feedId") if isinstance(feed_submit, dict) else None
 
     print("FEED ID:", feed_id, flush=True)  # 一括処理確認ログ削除NG
 

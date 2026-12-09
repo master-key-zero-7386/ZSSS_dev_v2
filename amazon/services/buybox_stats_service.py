@@ -190,9 +190,13 @@ def _users_with_listings() -> list:
     conn = get_conn("listed_items")
     try:
         cur = conn.cursor()
+        # 無効にしたアカウントは外す（amazon/core/stopped_users.py）
+        from amazon.core.stopped_users import get_stopped_user_ids
         cur.execute(
             "SELECT DISTINCT user_id FROM listed_items "
-            "WHERE UPPER(COALESCE(listing_status, '')) = 'LIVE' AND user_id IS NOT NULL"
+            "WHERE UPPER(COALESCE(listing_status, '')) = 'LIVE' AND user_id IS NOT NULL "
+            "AND user_id <> ALL(%s::int[])",
+            (get_stopped_user_ids(),)
         )
         return [r["user_id"] for r in cur.fetchall()]
     finally:

@@ -441,6 +441,9 @@ def _save_auto_fetch_info(user_id: int, run_at: str, status: str, message: str):
 
 
 def _auto_fetch_user_ids(countries) -> list:
+    # 無効にしたアカウントは外す（amazon/core/stopped_users.py）
+    from amazon.core.stopped_users import get_stopped_user_ids
+    stopped = get_stopped_user_ids()
     conn = get_conn("a_marketplaces.db")
     cur = conn.cursor()
     cur.execute(
@@ -448,9 +451,10 @@ def _auto_fetch_user_ids(countries) -> list:
         SELECT DISTINCT user_id FROM marketplaces
         WHERE country_code = ANY(%s) AND refresh_token IS NOT NULL AND refresh_token <> ''
           AND user_id IS NOT NULL
+          AND user_id <> ALL(%s::int[])
         ORDER BY user_id
         """,
-        (list(countries),),
+        (list(countries), stopped),
     )
     ids = [r["user_id"] for r in cur.fetchall()]
     conn.close()

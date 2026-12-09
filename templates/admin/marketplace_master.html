@@ -100,6 +100,7 @@
       <button class="st-subtab-btn" data-target="admin-pane-regioncheck">REGIONCHECK Cycle Settings</button>
       <button class="st-subtab-btn" data-target="admin-pane-raw">RAWチェックツール</button>
       <button class="st-subtab-btn" data-target="admin-pane-apichecker">APIチェックツール</button>
+      <button class="st-subtab-btn" data-target="admin-pane-login-accounts">ログインアカウント</button>
   </div>
 
   <div id="admin-pane-mkt-master" class="st-subtab-pane active">
@@ -235,6 +236,10 @@
 
   <div id="admin-pane-apichecker" class="st-subtab-pane">
       {% include 'admin/api_checker.html' %}
+  </div>
+
+  <div id="admin-pane-login-accounts" class="st-subtab-pane">
+      {% include 'admin/login_accounts.html' %}
   </div>
 
 </div>

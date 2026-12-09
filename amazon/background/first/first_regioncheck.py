@@ -11,6 +11,7 @@ import time
 import datetime
 from datetime import timezone, timedelta
 from amazon.db import get_conn
+from amazon.core.stopped_users import get_stopped_user_ids
 
 from amazon.background.common.background_common import (
     api_request_sleep, get_regioncheck_scan_settings,
@@ -61,10 +62,11 @@ def run_first_regioncheck(app, db_dir):
                             WHERE first_try_count = 0
                             AND status = 'pre'
                             AND ttl_stop_status IS NULL
+                            AND user_id <> ALL(%s::int[])   -- 無効にしたアカウントは外す（LIMIT より前）
                             GROUP BY user_id, asin, region_marketplace_id, created_at
                             ORDER BY created_at ASC
                             LIMIT %s
-                        """, (MAX_REGIONCHECK_PER_CYCLE,))
+                        """, (get_stopped_user_ids(), MAX_REGIONCHECK_PER_CYCLE,))
 
                         rows = cur.fetchall()
 
