@@ -3,8 +3,39 @@
 // 目的: marketplaces_master 管理画面 UI制御
 // =====================================================
 
+// --- ▼ SECTIONⅠ 00: 今の client_id / client_secret を入力欄に表示 ▼ ---
+// 国ごとの欄を無くしたので、ここで今入っている1組を確認できるようにする（管理者しか見ない画面なので全部表示）
+function loadGlobalCredentials() {
+    fetch('/admin/marketplace_master/credentials_current')
+    .then(r => r.json())
+    .then(res => {
+        const $status = $('#global-credentials-status');
+        if (res.status !== 'ok') {
+            $status.text('今の値を読み込めませんでした: ' + (res.message || ''));
+            return;
+        }
+        $('#global-client-id').val(res.client_id || '');
+        $('#global-client-secret').val(res.client_secret || '');
+
+        if (!res.client_id) {
+            $status.text('まだ保存されていません');
+            return;
+        }
+        const updated = res.updated_at ? res.updated_at.replace('T', ' ').slice(0, 16) + ' (UTC)' : '不明';
+        let msg = `最終保存: ${updated}`;
+        if (res.days_remaining !== null && res.days_remaining !== undefined) {
+            msg += ` ／ シークレット期限（180日）まで あと ${res.days_remaining} 日`;
+        }
+        $status.text(msg);
+        $status.css('color', (res.days_remaining !== null && res.days_remaining <= 14) ? '#c0392b' : '#555');
+    })
+    .catch(() => $('#global-credentials-status').text('今の値を読み込めませんでした（通信エラー）'));
+}
+
 // --- ▼ SECTIONⅠ : Marketplaces Master ▼ ---
 function initMarketplaceMaster() {
+    loadGlobalCredentials();
+
     // --- ▼ SECTIONⅠ 01: 初期ロード ▼ ---
     if ($.fn.DataTable.isDataTable('#mkt-master-table')) {
         $('#mkt-master-table').DataTable().destroy();
@@ -462,8 +493,7 @@ function initMarketplaceMaster() {
                 return;
             }
             alert('全マーケットに反映しました');
-            $('#global-client-id').val('');
-            $('#global-client-secret').val('');
+            loadGlobalCredentials();   // 空にせず、保存した値と更新日を表示し直す
             window.mktTable.ajax.reload();
         })
         .catch(() => alert('通信エラーが発生しました'));

@@ -174,6 +174,48 @@ def update_credentials_all():
             pass
         return jsonify({"status": "error", "message": str(e)}), 500
 
+# --- ▼ SECTIONⅠ 02-2: 管理者：今の LWA Credentials を表示用に返す ▼ ---
+# 国ごとの欄を無くしたので、今入っている1組を管理画面で確認できるようにする（管理者のみ）
+@admin_api_bp.route("/marketplace_master/credentials_current", methods=["GET"])
+def get_credentials_current():
+    try:
+        if not session.get("is_admin"):
+            return jsonify({"status": "error", "message": "権限なし"}), 403
+
+        conn = get_conn("a_lwa_credentials_log.db")
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT client_id, client_secret, updated_at
+            FROM lwa_credentials_log
+            ORDER BY id
+            LIMIT 1
+        """)
+        row = cur.fetchone()
+        conn.close()
+
+        if not row:
+            return jsonify({"status": "ok", "client_id": "", "client_secret": "",
+                            "updated_at": None, "days_remaining": None})
+
+        days_remaining = None
+        if row["updated_at"]:
+            try:
+                days_passed = (datetime.utcnow() - datetime.fromisoformat(row["updated_at"])).days
+                days_remaining = 180 - days_passed
+            except ValueError:
+                days_remaining = None
+
+        return jsonify({
+            "status": "ok",
+            "client_id": row["client_id"] or "",
+            "client_secret": row["client_secret"] or "",
+            "updated_at": row["updated_at"],
+            "days_remaining": days_remaining,
+        })
+
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
 # --- ▼ SECTIONⅠ 03: 管理者：Marketplace Master 新規追加（INSERT） ▼ ---
 @admin_api_bp.route("/marketplace_master/insert", methods=["POST"])
 def insert_marketplace_master():
