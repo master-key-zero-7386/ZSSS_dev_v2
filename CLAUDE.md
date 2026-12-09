@@ -215,6 +215,15 @@ override_seller, admin/admin_market, api_raw_check, shipping, pricing_v2).
   Flask login blueprint).
 - `spapi_client.py` — low-level AWS SigV4-style signed request builder for SP-API; picks
   `spapi_host` over `host` and derives the AWS region from the host string (`-na.`/`-eu.`/`-fe.`).
+- **LWA client_id / client_secret = one pair per environment** (they belong to the app, not to a country; ZSSS and
+  ATLAS are different apps with different pairs). `db.get_lwa_credentials()` reads the single row in
+  `lwa_credentials_log`; it falls back to the per-country `marketplaces_master` columns only when that row is empty.
+  The only writer is 管理者 >「全マーケットに反映して保存」(`update_credentials_all`, writes the log row and every master
+  row). The per-row master save/insert never takes client_id/secret from the screen — don't add them back: on
+  2026-12-09 ATLAS had a stale secret left in some rows, and when the old secret's 7-day grace after rotation ran out
+  every HOME pricing call failed for 46 minutes. After rotating the secret in Amazon, re-save it the same day.
+  `application_id` (OAuth authorize URL only) is still per-row and inconsistent (AU differs; ZSSS and ATLAS hold the
+  same values) — verify against the developer console before relying on the OAuth button.
 - `db.py` / `db_migrate.py` — see DB section below.
 
 ### Other top-level areas

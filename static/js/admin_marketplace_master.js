@@ -116,7 +116,8 @@ function initMarketplaceMaster() {
         <button class="btn-mkt-cancel">キャンセル</button>
         `);
 
-        // ★ 詳細行（client系4項目）を新規追加でも表示
+        // ★ 詳細行（AWSキー2項目）を新規追加でも表示
+        //    client_id / client_secret は国ごとに持たない（上の「全マーケットに反映して保存」の1組を自動で使う）
         const rowApi = window.mktTable.row($tr);
 
         if (rowApi.child.isShown()) {
@@ -126,12 +127,8 @@ function initMarketplaceMaster() {
         const detailHtml = `
         <div class="mkt-detail-box">
             <div class="mkt-detail-row">
-                <label>client_id</label>
-                <input type="text" class="edit-client_id" value="" style="width:1400px;">
-            </div>
-            <div class="mkt-detail-row">
-                <label>client_secret</label>
-                <input type="text" class="edit-client_secret" value="" style="width:1400px;">
+                <label>client_id / client_secret</label>
+                <span>アプリ共通（上の「全マーケットに反映して保存」で入れた値を自動で使います）</span>
             </div>
             <div class="mkt-detail-row">
                 <label>access_key</label>
@@ -203,7 +200,8 @@ function initMarketplaceMaster() {
         <button class="btn-mkt-delete">削除</button>
         `);
 
-        // ★ 詳細行（client系4項目）を表示
+        // ★ 詳細行（AWSキー2項目）を表示
+        //    client_id / client_secret は国ごとに持たない（上の「全マーケットに反映して保存」の1組を自動で使う）
         const row = window.mktTable.row($tr);
 
         // 既に開いていたら一旦閉じる（安全策）
@@ -215,14 +213,8 @@ function initMarketplaceMaster() {
         const detailHtml = `
         <div class="mkt-detail-box">
             <div class="mkt-detail-row">
-                <label>client_id</label>
-                <input type="text" class="edit-client_id"
-                    value="${rowData.client_id ?? ''}" style="width:1400px;">
-            </div>
-            <div class="mkt-detail-row">
-                <label>client_secret</label>
-                <input type="text" class="edit-client_secret"
-                    value="${rowData.client_secret ?? ''}" style="width:1400px;">
+                <label>client_id / client_secret</label>
+                <span>アプリ共通（上の「全マーケットに反映して保存」で入れた値を自動で使います）</span>
             </div>
             <div class="mkt-detail-row">
                 <label>access_key</label>
@@ -291,11 +283,10 @@ function initMarketplaceMaster() {
             tax_mode: $tr.find('.edit-tax_mode').val(),
 
             host: $tr.find('.edit-host').val(),
-            spapi_host: $tr.find('.edit-spapi_host').val(),            
-  
-            client_id: $('.edit-client_id').val(), 
-            client_secret: $('.edit-client_secret').val(), 
-            access_key: $('.edit-access_key').val(), 
+            spapi_host: $tr.find('.edit-spapi_host').val(),
+
+            // client_id / client_secret は送らない（サーバー側でアプリ共通の1組を使う）
+            access_key: $('.edit-access_key').val(),
             secret_key: $('.edit-secret_key').val()     
 
         };

@@ -53,6 +53,9 @@ def update_marketplace_master():
         cur = conn.cursor()
 
         # UPDATE（marketplace_id を主キーにする）
+        # client_id / client_secret はここでは書かない（アプリ共通の1組。
+        # 「全マーケットに反映して保存」= update_credentials_all だけが書く）。
+        # 1行だけ古い値・空で上書きされる事故を防ぐため。
         cur.execute("""
             UPDATE marketplaces_master
             SET
@@ -70,8 +73,6 @@ def update_marketplace_master():
                 host = %s,
                 spapi_host = %s,
 
-                client_id = %s,
-                client_secret = %s,
                 access_key = %s,
                 secret_key = %s,
                 updated_at = %s
@@ -90,10 +91,8 @@ def update_marketplace_master():
             data.get("tax_mode"),     
 
             data.get("host"),
-            data.get("spapi_host"),                   
+            data.get("spapi_host"),
 
-            data.get("client_id"),
-            data.get("client_secret"),
             data.get("access_key"),
             data.get("secret_key"),
             now_utc,
@@ -204,6 +203,14 @@ def insert_marketplace_master():
 
         now_utc = datetime.utcnow().isoformat()
 
+        # client_id / client_secret は画面から受け取らず、アプリ共通の1組を入れる
+        # （旧方式のフォールバック用に、国ごとの行も同じ値でそろえておく）
+        from amazon.db import get_lwa_credentials
+        try:
+            lwa = get_lwa_credentials(data["country_code"])
+        except ValueError:
+            lwa = {"client_id": None, "client_secret": None}
+
         # INSERT
         cur.execute("""
             INSERT INTO marketplaces_master (
@@ -247,8 +254,8 @@ def insert_marketplace_master():
             data["host"],
             data["spapi_host"],
 
-            data.get("client_id"),
-            data.get("client_secret"),
+            lwa.get("client_id"),
+            lwa.get("client_secret"),
             data.get("access_key"),
             data.get("secret_key"),
             now_utc,

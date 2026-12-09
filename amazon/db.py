@@ -146,8 +146,34 @@ def get_account_info_by_marketplace_id(marketplace_id: str, user_id: int) -> dic
 
     return row
 
-# --- ▼ SECTION 07: LWA認証情報取得（master） ▼ ---
+# --- ▼ SECTION 07: LWA認証情報取得 ▼ ---
+# client_id / client_secret は「アプリ」のもので、国ごとに変わらない（1環境＝1アプリ）。
+# 正は lwa_credentials_log の1組（管理画面の「全マーケットに反映して保存」で書く）。
+# 以前は marketplaces_master の国ごとの行から読んでいたため、シークレット更新時に
+# 一部の国だけ古い値が残り、旧シークレットの猶予（7日）切れで全エラーになった（2026-12-09 ATLAS）。
+# 1組の表が空のとき（初回セットアップ前など）だけ、従来どおり国ごとの行から読む。
+# country_code は互換のため受け取る（フォールバック時だけ使う）。
 def get_lwa_credentials(country_code: str):
+    conn = get_conn("a_lwa_credentials_log.db")
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT client_id, client_secret
+        FROM lwa_credentials_log
+        WHERE client_id IS NOT NULL AND client_id <> ''
+          AND client_secret IS NOT NULL AND client_secret <> ''
+        ORDER BY id
+        LIMIT 1
+    """)
+    row = cur.fetchone()
+    conn.close()
+
+    if row:
+        return {
+            "client_id": row["client_id"],
+            "client_secret": row["client_secret"],
+        }
+
+    # --- ▼ フォールバック：国ごとの行（旧方式） ▼ ---
     conn = get_conn("a_marketplaces_master.db")
     cur = conn.cursor()
     cur.execute("""
@@ -159,7 +185,6 @@ def get_lwa_credentials(country_code: str):
     row = cur.fetchone()
     conn.close()
 
-    # --- ▼ DEBUG: LWA確認 ▼ ---
     if not row:
         raise ValueError("LWA credentials not found in master DB")
 
