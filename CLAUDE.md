@@ -316,6 +316,11 @@ like "is pricing still running", "when did errors start", "are IDs consistent ac
   Quick health check: `.claude\prod_ro\ttl_lag.py ATLAS` (pricing cycle lag).
 - Never print secrets (client_secret, refresh_token) from these checks — compare by md5 prefix.
 - 2026-12-09: copied to the user's laptop as well.
+- Each dev PC must also be allowed in `pg_hba.conf` on **both** production PCs
+  (`C:\Program Files\PostgreSQL\17\data\`), e.g. `host  atlas  zsss_reader  <tailscale IP>/32  scram-sha-256`
+  (`zsss` on the ZSSS PC), then restart service `postgresql-x64-17` (the apps kept running through it).
+  Allowed so far: home PC `main` 100.103.115.36, laptop `Lenovo` 100.122.94.51 (2026-12-09).
+  A refusal here shows up as `UnicodeDecodeError` (the server's Japanese message is cp932) — decode `e.object` with cp932 to read it.
 
 ## Environment
 
