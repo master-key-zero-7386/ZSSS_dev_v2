@@ -81,7 +81,8 @@ def amazon_oauth_callback():
         "refresh_token": refresh_token
     }
 
-    print("DEBUG OAUTH SESSION:", session.get("oauth_result")) 
+    # refresh_token は秘密の鍵なので、ログ（コンソール）には絶対に出さない
+    print(f"[OAUTH] refresh_token received: marketplace={marketplace} ok={bool(refresh_token)}", flush=True)
 
     # --- ▼ 直接 /account に戻さない ▼ ---
     return redirect(url_for("amazon_oauth.oauth_complete"))
